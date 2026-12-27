@@ -1,0 +1,5 @@
+# Prototype contract (proposed)
+P0 headless Rust crate, no external dependencies initially. State: tick, round clock, two fighters, positions, velocities, facing, health, action and action age. Input: explicit bitmask per player per tick. Resolve movement, bounds, facing, attack activation, simultaneous contacts, damage and timer in documented stable phases. Use integer arithmetic with explicit bounds. No animation-driven hit detection.
+P1 add snapshot/replay and rollback test harness; validate state equality. P2 minimal Godot view with primitives, keyboard/controller input, debug boxes and frame display. P3 add verified free character and animation assets. P4 iterate guard, movement and attack feel with owner.
+Acceptance: reproducible input streams; no panics on valid input; simultaneous contacts independent of iteration bias; no duplicate hit per activation; correct timer and round reset; no simulation dependence on rendering. Exact move values temporary and subject to playtesting.
+No code implementation or tests yet. No scheduled CI.
