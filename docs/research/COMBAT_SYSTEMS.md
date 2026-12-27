@@ -1,0 +1,12 @@
+# Combat systems comparative research
+2026-12-27. Source review, not playtest or representative community survey.
+## References and implications
+- SF6 official HUD https://game.capcom.com/manual/SF6/en/ps4/page/3/3 : Drive exhaustion disables Drive actions; separate three-stock super gauge carries between rounds. Shared offense/defense creates opportunity cost but exhaustion can amplify pressure.
+- SF6 controls https://www.capcom-support.com/hc/en-us/articles/7122030981660-What-are-the-control-types-in-Street-Fighter-6 : Classic and Modern coexist online; Dynamic is restricted. Zero Frame should distinguish explicit shortcuts from automated decisions; exact damage penalty remains open.
+- GG Strive https://www.guiltygear.com/ggst/en/battle/systems/ : separate Burst and Tension, defensive escape, cancels and rewarded wall break. Its wall reset is not necessarily suitable for Zero Frame's desired corner pressure.
+- GG developer explanation https://www.arcsystemworks.jp/guiltygear/db/en/volume2.php : movement combined with cancels and further cancel options enables discoveries. Prototype momentum preservation with explicit state rules rather than copying slowdown.
+- KI https://ki.infil.net/cbreaker2.html : defender can break and attacker can predict the attempt at risk. Useful interactive combo reference, not a requirement to copy strength guessing.
+- Skullgirls community guide https://skullheart.com/threads/infinite-prevention-system-and-undizzy-beginners-manual.965/ : repetition tracking and accumulated combo pressure address different problems. Historical guide; current patch specifics unverified. A recent community question https://www.reddit.com/r/Skullgirls/comments/1yucrbu/how_does_infinite_prevention_system_work/ illustrates potential teaching complexity, not consensus.
+## Prototype alternatives
+A shared meter for EX, cancels and escape; B separate defensive resource and offensive meter; C shared offense meter plus combo-pressure escape threshold. Compare all with identical attacks. No automatic low-health damage bonus. Test whether players hoard escape, whether offense snowballs, whether corner pressure remains valuable and whether defenders can make meaningful choices.
+Use independent damage scaling, repetition detection and hitstun/gravity experiments. Do not equate damage scaling with infinite prevention. Test repeated cancel loops, projectile overlap, wall bounce and air relaunch. Track combo duration, damage, defender actionable opportunities, execution burden and meter spent. No numeric balance targets approved.
