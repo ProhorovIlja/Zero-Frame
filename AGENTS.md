@@ -1,0 +1,3 @@
+# Development instructions
+
+Read PROJECT_STATE.md and DECISIONS.md before work. English code and documentation; Russian discussion. Preserve owner decisions; label proposals and research questions. Prefer small verified changes, deterministic tests and measured performance. No image generation, paid assets, scheduled tasks, background jobs or automated workflows. Work only on current explicit requests. No reasoning escalation or Codex without owner permission. Never commit secrets or unlicensed assets. Update project state after verified changes. Do not claim tests or research were performed unless actually executed.
