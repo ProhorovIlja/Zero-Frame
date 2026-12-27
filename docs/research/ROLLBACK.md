@@ -1,0 +1,7 @@
+# Rollback feasibility
+Reviewed 2026-12-27.
+Sources: https://docs.rs/ggrs/latest/ggrs/ (0.13.0); https://github.com/pond3r/ggpo/blob/master/doc/DeveloperGuide.md ; https://clarkkromenaker.com/portfolio/skullgirls/
+GGRS exposes save, load and advance requests. GGPO requires identical state transitions, serializable state and headless stepping. Skullgirls Mobile engineering retrospective reports fixed-point refactoring and NAT/relay challenges.
+Recommendation: Rust-only authoritative state, Godot presentation adapter, integer positions and velocities, explicit overflow policy, stable entity order, no engine physics or animation callbacks in combat. GGRS preferred candidate over writing transport from scratch; GGPO C++ alternative adds FFI burden. Do not pin until integration tested.
+Test matrix: repeat same input stream; snapshot round trip; restore at every tick and replay suffix; delayed and reordered remote inputs; compare final confirmed state to offline reference; test simultaneous hits, crossups, hitstop, round transitions and RNG. Simulate RTT 0/50/100/150/200 ms, jitter and packet loss; measure rollback depth, stalls and CPU cost. These are test scenarios, not promised connection limits. No real network tests yet.
+Presentation events need stable tick/entity/event identifiers to avoid duplicate audio and particles after rollback. Ranked result authority and relay remain separate research.
