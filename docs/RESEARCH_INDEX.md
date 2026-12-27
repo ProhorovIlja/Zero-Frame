@@ -16,3 +16,6 @@ https://quaternius.com/ — catalog includes Universal Base Characters, Universa
 Kenney support page inaccessible during this pass; license not verified.
 ## Next
 Inspect exact dependency releases, source implementations, deterministic test harness, and individual asset packages. Research combat mechanics and community feedback separately. No dependency or asset adopted yet.
+
+## R007–R010 Comparative research
+See research/COMBAT_SYSTEMS.md, MOVESET_DESIGN.md, REPLAY_GHOST_TRAINING.md and VALIDATION_PLAN.md. Official Capcom, Arc System Works, Sloclap and Bandai Namco references plus specialist/community guides. Prototype alternatives documented; no final balance decisions.
