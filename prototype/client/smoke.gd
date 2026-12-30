@@ -92,6 +92,30 @@ func _initialize() -> void:
 	var cmd_playback: Object = ClassDB.instantiate("CombatBridge")
 	ok = check(cmd_playback.load_replay(cmd_trace) and cmd_playback.seek_replay(22) and cmd_playback.checksum() == cmd.checksum(),"command replay checksum") and ok
 	if ok: print("MOTION_COMMAND_SMOKE=PASS")
+	var modern: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(not modern.configure_styles(PackedInt32Array([2,0])) and modern.configure_styles(PackedInt32Array([1,0])),"validated asymmetric controls") and ok
+	for i in range(12): modern.step(2,1)
+	ok = check(not modern.configure_styles(PackedInt32Array([0,0])),"style locked in round") and ok
+	modern.step(128,0)
+	ok = check(modern.active_move_id(0) == 10 and modern.execution_status()[0] == 1,"modern shortcut provenance") and ok
+	for i in range(8): modern.step(0,0)
+	ok = check(modern.snapshot()[9] == 916,"shortcut damage penalty") and ok
+	var modern_replay: PackedByteArray = modern.replay_bytes()
+	var modern_restore: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(modern_restore.load_replay(modern_replay) and modern_restore.control_styles() == PackedInt32Array([1,0]) and modern_restore.seek_replay(21) and modern_restore.checksum() == modern.checksum(),"modern replay config and checksum") and ok
+	modern.reset()
+	ok = check(modern.control_styles() == PackedInt32Array([1,0]),"reset preserves controls") and ok
+	modern.set_latency_lab(true)
+	ok = check(modern.control_styles() == PackedInt32Array([1,0]) and not modern.configure_styles(PackedInt32Array([0,0])),"latency preserves style lock") and ok
+	modern.set_latency_lab(false)
+	for i in range(12): modern.step(2,1)
+	modern.step(64,0)
+	modern.step(66,0)
+	modern.step(34,0)
+	ok = check(modern.execution_status()[0] == 0,"modern manual input no shortcut flag") and ok
+	for i in range(8): modern.step(0,0)
+	ok = check(modern.snapshot()[9] == 895,"modern manual input full damage") and ok
+	if ok: print("MODERN_CONTROL_SMOKE=PASS")
 	# Verify extended input, defense, frame data and hit-confirmed combo.
 	c.reset()
 	for i in range(12): c.step(2,1)
@@ -122,7 +146,7 @@ func _initialize() -> void:
 	c.step(0,20)
 	c.step(0,0)
 	ok = check(c.snapshot()[9] == 1000 and c.frame_data()[1] == 6 and c.frame_data()[14] == 4, "parry result") and ok
-	ok = check(not c.step(128,0), "reserved input bit rejected") and ok
+	ok = check(not c.step(128,0), "Classic special bit rejected") and ok
 	if ok: print("EXTENDED_COMBAT_SMOKE=PASS")
 	c.reset()
 	c.step(4,0)
@@ -293,7 +317,7 @@ func _initialize() -> void:
 		training.step(4 if i % 17 == 0 else 2,1)
 	var original: String = training.checksum()
 	var replay: PackedByteArray = training.replay_bytes()
-	ok = check(replay.size() == 278 and training.replay_current(), "recorded replay") and ok
+	ok = check(replay.size() == 280 and training.replay_current(), "recorded replay") and ok
 	for i in range(120): training.step(8,16)
 	ok = check(training.checksum() == original and training.training_stats()[1] == 120, "complete replay") and ok
 	ok = check(training.seek_replay(40) and training.takeover_replay(0), "replay takeover") and ok
@@ -350,6 +374,9 @@ func _initialize() -> void:
 	event.physical_keycode = KEY_F10
 	scene._unhandled_key_input(event)
 	ok = check(scene.core.loadouts()[1] == 3 and scene.snapshot[0] == 0 and scene.paused,"scene custom new-round shortcut") and ok
+	event.physical_keycode = KEY_F1
+	scene._unhandled_key_input(event)
+	ok = check(scene.core.control_styles() == PackedInt32Array([1,0]) and scene.snapshot[0] == 0 and scene.paused and scene.core.loadouts()[1] == 3,"scene style shortcut preserves moveset") and ok
 	event.physical_keycode = KEY_H
 	scene._unhandled_key_input(event)
 	ok = check(scene.show_ranges,"collision overlay shortcut") and ok
