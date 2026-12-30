@@ -9,9 +9,9 @@ var simulation_error := false
 var notice := ""
 var show_ranges := false
 const ReplayStore = preload("res://replay_store.gd")
-const PHASES := ["idle","startup","active","recovery","hitstun","blockstun","parried"]
-const MOVES := ["—","light","overhead","low","parry"]
-const RESULTS := ["—","hit","blocked","parried","parry success"]
+const PHASES := ["idle","startup","active","recovery","hitstun","blockstun","parried","grabbed","knockdown","wakeup","throw recovery","throw break"]
+const MOVES := ["—","light","overhead","low","parry","throw","dodge"]
+const RESULTS := ["—","hit","blocked","parried","parry success","grab pending","throw hit","throw broken","dodged","dodge success"]
 const COL := [Color("#61d9cb"), Color("#f19276")]
 const KEYMAP := [[KEY_A, KEY_D, KEY_F, KEY_W, KEY_G, KEY_E, KEY_S], [KEY_LEFT, KEY_RIGHT, KEY_K, KEY_UP, KEY_L, KEY_J, KEY_DOWN]]
 const BUTTONS := [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_X, JOY_BUTTON_A, JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_Y, JOY_BUTTON_B]
@@ -143,10 +143,15 @@ func _draw() -> void:
 		draw_string(font,Vector2(barx,110),"P%d HP %d | %s %d | %s" % [i+1,hp,PHASES[frames[i*2+1]],snapshot[base+3],MOVES[frames[fb]]],0,-1,18,COL[i])
 		draw_string(font,Vector2(barx,131),"Stun %d | last %s | received combo %d/%d | input %03d" % [frames[fb+1],RESULTS[frames[fb+2]],frames[fb+3],frames[fb+4],frames[i*2]],0,-1,14,COL[i])
 		var crouched := (frames[i*2] & 64) != 0 and snapshot[base+1] == 0
-		var body_height := 54.0 if crouched else 80.0
-		draw_rect(Rect2(pos-Vector2(14,body_height),Vector2(28,body_height)),COL[i])
-		draw_circle(pos-Vector2(0,body_height+14),14,COL[i])
-		draw_line(pos-Vector2(0,62),pos+Vector2(snapshot[base+4]*24,-48),Color.WHITE,4)
+		var body_height := 54.0 if crouched or frames[i*2+1] == 9 else 80.0
+		if frames[i*2+1] == 8:
+			draw_rect(Rect2(pos-Vector2(38,20),Vector2(76,20)),COL[i])
+		else:
+			draw_rect(Rect2(pos-Vector2(14,body_height),Vector2(28,body_height)),COL[i])
+			draw_circle(pos-Vector2(0,body_height+14),14,COL[i])
+			draw_line(pos-Vector2(0,body_height*0.75),pos+Vector2(snapshot[base+4]*24,-body_height*0.6),Color.WHITE,4)
+			if frames[fb] == 6 and frames[i*2+1] == 2:
+				draw_arc(pos-Vector2(0,45),38,0,TAU,32,COL[i],2)
 		if show_ranges:
 			# The real prototype uses center distance, not per-limb hitboxes.
 			draw_rect(Rect2(pos-Vector2(13.2,8),Vector2(26.4,16)),COL[i],false,1)
@@ -156,8 +161,11 @@ func _draw() -> void:
 			elif frames[fb] == 4 and frames[i*2+1] == 2:
 				draw_arc(pos-Vector2(0,45),35,0,TAU,32,Color("#61d9cb"),2)
 	draw_string(font,Vector2(610,110),str(ceili(snapshot[1]/60.0)),0,-1,34,Color.WHITE)
-	var controls := "P1 A/D W F/E G S  |  P2 arrows K/J L  |  Light / Heavy / Guard / Crouch  •  Guard+Light parry"
-	if direct_link: controls = "Local fighter: A/D W F/E G S or first pad  •  Guard+Light parry  •  Exit both clients to restart"
+	var hold: PackedInt32Array = core.throw_status()
+	if hold[0] >= 0:
+		draw_string(font, Vector2(480,215),"P%d: BREAK THROW (%d ticks)" % [2-hold[0],hold[1]],0,-1,22,Color.WHITE)
+	var controls := "P1 A/D W F/E G S | P2 arrows K/J L | Guard + Light: parry • Heavy: throw/break • Jump: dodge"
+	if direct_link: controls = "A/D W F/E G S or pad | Guard + Light: parry • Heavy: throw/break • Jump: dodge"
 	draw_string(font,Vector2(64,681),controls,0,-1,17,Color("#aabdc8"))
 	var stats: PackedInt64Array = core.rollback_stats()
 	var mode_text := "LOCAL • T: simulated latency (resets)"
