@@ -28,20 +28,23 @@ impl Fighter {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct State { pub tick: u32, pub remaining: u32, pub fighters: [Fighter; 2] }
+pub struct ThrowHold { pub attacker:u8, pub remaining:u8 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct State { pub tick:u32,pub remaining:u32,pub fighters:[Fighter;2],pub throw_hold:Option<ThrowHold> }
 impl Default for State {
     fn default() -> Self {
         let f = Fighter { x:-100,y:0,vy:0,health:1000,age:0,facing:1,previous:0,
             action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0 };
-        Self { tick:0,remaining:ROUND_TICKS,fighters:[f,Fighter { x:100,facing:-1,..f }] }
+        Self { tick:0,remaining:ROUND_TICKS,fighters:[f,Fighter { x:100,facing:-1,..f }],throw_hold:None }
     }
 }
 impl State {
     pub fn reset(&mut self) { *self = Self::default(); }
-    /// Canonical encoding v2 includes all combat state, independent of struct padding.
+    /// Canonical encoding v3 includes all combat state, independent of struct padding.
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        let mut b=vec![2];
+        let mut b=vec![3];
         b.extend(self.tick.to_le_bytes()); b.extend(self.remaining.to_le_bytes());
+        b.extend(self.throw_hold.map_or([0,0,0],|h|[1,h.attacker,h.remaining]));
         for f in self.fighters {
             b.extend(f.x.to_le_bytes()); b.extend(f.y.to_le_bytes()); b.extend(f.vy.to_le_bytes());
             b.extend(f.health.to_le_bytes());
@@ -57,6 +60,11 @@ impl State {
     pub fn step(&mut self,input:[u8;2]) {
         if self.remaining==0 || self.fighters.iter().any(|f| f.health==0) { return; }
         let input=input.map(|b|b&INPUT_MASK);
+        if let Some(hold)=self.throw_hold {
+            self.step_throw_hold(hold,input);
+            self.advance_clock();
+            return;
+        }
         let old=self.fighters;
         for (f,bits) in self.fighters.iter_mut().zip(input) {
             let requested=combat::requested(bits,f.previous,f.y==0);
@@ -64,7 +72,10 @@ impl State {
             if f.stun_left==0 && f.action!=Move::None && f.age>=f.action.total() { f.clear_action(); }
             if f.stun_left>0 {
                 f.stun_left-=1;
-                if f.stun_left==0 { f.stun=Stun::None; }
+                if f.stun_left==0 {
+                    if f.stun==Stun::Knockdown { f.stun=Stun::Wakeup; f.stun_left=combat::WAKEUP_TICKS; }
+                    else { f.stun=Stun::None; }
+                }
             } else if f.action!=Move::None {
                 // One hit-confirm-only cancel, from Light into Heavy or Low.
                 if f.action==Move::Light && f.result==ResultKind::Hit && (4..=6).contains(&f.age) &&
@@ -102,15 +113,26 @@ impl State {
             let a=current[i]; let b=current[1-i];
             let Some(data)=a.action.data() else {continue};
             if a.age!=data.active || a.x.abs_diff(b.x)>data.range || a.y.abs_diff(b.y)>48 ||
-                (data.level==Level::Low && b.y!=0) {continue;}
+                (data.level==Level::Low && b.y!=0) || combat::protected(old[1-i].stun,old[1-i].stun_left) {continue;}
             let locked=old[1-i].stun_left>0 && old[1-i].stun!=Stun::Block;
-            let result=if b.action==Move::Parry && b.age<=4 && b.y==0 {
+            let result=if combat::dodge_active(b.action,b.age) { ResultKind::Dodged } else if b.action==Move::Parry && b.age<=4 && b.y==0 {
                 ResultKind::Parried
             } else if !locked && b.action==Move::None && b.y==0 && input[1-i]&GUARD!=0 &&
                 combat::blocks(data.level,input[1-i]&CROUCH!=0) {
                 ResultKind::Blocked
             } else {ResultKind::Hit};
             contacts[i]=Some((data,result));
+        }
+        // Throws are evaluated at contact against the same snapshot. A strike
+        // landing on the grabber that tick wins; air/stun/downed targets cannot
+        // be grabbed. Dodge and parry do not protect against grabs.
+        let mut grabs=[false;2];
+        for i in 0..2 {
+            let a=current[i]; let b=current[1-i];
+            grabs[i]=a.action==Move::Throw && a.age==combat::THROW_ACTIVE &&
+                a.y==0 && b.y==0 && a.x.abs_diff(b.x)<=combat::THROW_RANGE &&
+                old[1-i].stun_left==0 && b.stun_left==0 &&
+                !contacts[1-i].is_some_and(|(_,result)|result==ResultKind::Hit);
         }
         for (i,contact) in contacts.into_iter().enumerate() {
             let Some((data,result))=contact else {continue};
@@ -121,6 +143,9 @@ impl State {
                     self.fighters[i].apply_stun(Stun::Parried,16);
                     self.fighters[defender].clear_action();
                     self.fighters[defender].result=ResultKind::ParrySuccess;
+                }
+                ResultKind::Dodged=>{
+                    self.fighters[defender].result=ResultKind::DodgeSuccess;
                 }
                 ResultKind::Blocked=>{
                     self.fighters[defender].apply_stun(Stun::Block,data.blockstun);
@@ -138,7 +163,59 @@ impl State {
                 _=>{}
             }
         }
+        if grabs[0] && grabs[1] {
+            self.break_throw();
+        } else if let Some(attacker)=grabs.iter().position(|&grab|grab) {
+            let defender=1-attacker;
+            if combat::throw_edge(input[defender],old[defender].previous) {
+                self.break_throw();
+            } else {
+                self.throw_hold=Some(ThrowHold {attacker:attacker as u8,remaining:combat::THROW_BREAK_TICKS});
+                for fighter in &mut self.fighters {
+                    fighter.apply_stun(Stun::Grabbed,combat::THROW_BREAK_TICKS);
+                    fighter.result=ResultKind::ThrowPending;
+                }
+            }
+        }
+        self.advance_clock();
+    }
+
+    fn break_throw(&mut self) {
+        self.throw_hold=None;
+        for fighter in &mut self.fighters {
+            fighter.apply_stun(Stun::ThrowBreak,combat::THROW_BREAK_RECOVERY);
+            fighter.result=ResultKind::ThrowBroken;
+        }
+    }
+
+    fn step_throw_hold(&mut self,hold:ThrowHold,input:[u8;2]) {
+        let attacker=usize::from(hold.attacker);
+        let defender=1-attacker;
+        let tech=combat::throw_edge(input[defender],self.fighters[defender].previous);
+        for (fighter,bits) in self.fighters.iter_mut().zip(input) { fighter.previous=bits; }
+        if tech { self.break_throw(); return; }
+        if hold.remaining>1 {
+            let remaining=hold.remaining-1;
+            self.throw_hold=Some(ThrowHold {remaining,..hold});
+            for fighter in &mut self.fighters { fighter.stun_left=remaining; }
+            return;
+        }
+        self.throw_hold=None;
+        self.fighters[attacker].apply_stun(Stun::ThrowRecovery,combat::THROW_RECOVERY);
+        self.fighters[attacker].result=ResultKind::ThrowHit;
+        let victim=&mut self.fighters[defender];
+        let damage=combat::THROW_DAMAGE.min(victim.health);
+        victim.health-=damage; victim.combo_hits=1; victim.combo_damage=damage;
+        victim.apply_stun(Stun::Knockdown,combat::KNOCKDOWN_TICKS);
+        victim.result=ResultKind::ThrowHit;
+    }
+
+    fn advance_clock(&mut self) {
         self.tick+=1; self.remaining-=1;
+        if self.remaining==0 && self.throw_hold.take().is_some() {
+            // Unresolved grabs do not deal damage after the match timer expires.
+            for f in &mut self.fighters { f.stun=Stun::None; f.stun_left=0; f.result=ResultKind::None; }
+        }
     }
 }
 #[cfg(test)]
