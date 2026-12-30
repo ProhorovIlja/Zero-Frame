@@ -27,7 +27,8 @@ const DOWN:[Rect;1]=[Rect::new(-32,0,32,20)];
 pub fn hurtboxes(f:&Fighter)->impl Iterator<Item=Rect>+'_ {
     let pose:&[Rect]=if f.stun==Stun::Knockdown && f.stun_left>0 {&DOWN}
         else if f.y>0 {&AIR} else if f.crouched {&CROUCH} else {&STAND};
-    pose.iter().map(|r|r.world(f))
+    let percent=f.profile.data().body_percent;
+    pose.iter().map(move |r|Rect::new(r.left*percent/100,r.bottom*percent/100,r.right*percent/100,r.top*percent/100).world(f))
 }
 
 /// Authored per-tick volume. Geometry remains visible even after contact
