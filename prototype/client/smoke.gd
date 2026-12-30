@@ -55,12 +55,37 @@ func _initialize() -> void:
 	ok = check(c.snapshot()[9] == 1000 and c.frame_data()[1] == 6 and c.frame_data()[14] == 4, "parry result") and ok
 	ok = check(not c.step(128,0), "reserved input bit rejected") and ok
 	if ok: print("EXTENDED_COMBAT_SMOKE=PASS")
+	# Pending hold, last-frame break, knockdown and strike dodge.
+	c.reset()
+	for i in range(12): c.step(2,1)
+	c.step(48,16)
+	for i in range(4): c.step(0,16)
+	ok = check(c.throw_status() == PackedInt32Array([0,5]) and c.frame_data()[3] == 7 and c.snapshot()[9] == 1000,"throw pending") and ok
+	for i in range(4): c.step(0,16)
+	c.step(0,48)
+	ok = check(c.throw_status()[0] == -1 and c.frame_data()[1] == 11 and c.frame_data()[3] == 11 and c.snapshot()[9] == 1000,"last tick throw break") and ok
+	c.reset()
+	for i in range(12): c.step(2,1)
+	c.step(48,16)
+	for i in range(9): c.step(0,16)
+	ok = check(c.snapshot()[9] == 880 and c.frame_data()[3] == 8 and c.frame_data()[1] == 10,"throw knockdown") and ok
+	for i in range(18): c.step(0,0)
+	ok = check(c.frame_data()[3] == 9,"wakeup phase") and ok
+	for i in range(6): c.step(0,0)
+	ok = check(c.frame_data()[3] == 0,"wakeup completed") and ok
+	c.reset()
+	for i in range(12): c.step(2,1)
+	c.step(4,0)
+	c.step(0,24)
+	for i in range(2): c.step(0,0)
+	ok = check(c.snapshot()[9] == 1000 and c.frame_data()[6] == 8 and c.frame_data()[14] == 9,"spot dodge") and ok
+	if ok: print("THROW_DODGE_SMOKE=PASS")
 	# Compare the full native state, not just displayed coordinates.
 	var local: Object = ClassDB.instantiate("CombatBridge")
 	c.set_latency_lab(true)
 	for i in range(600):
-		var a := 32 if i % 41 == 0 else (68 if i % 19 == 0 else 2)
-		var b := 20 if i % 37 == 0 else (80 if i % 7 == 0 else 1)
+		var a := 48 if i % 41 == 0 else (68 if i % 19 == 0 else 2)
+		var b := 24 if i % 29 == 0 else (20 if i % 37 == 0 else (80 if i % 7 == 0 else 1))
 		ok = check(local.step(a,b) and c.step(a,b), "latency step") and ok
 	ok = check(c.flush_latency_lab(), "latency drain") and ok
 	var stats: PackedInt64Array = c.rollback_stats()
