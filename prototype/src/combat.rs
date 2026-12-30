@@ -3,15 +3,15 @@
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Move { #[default] None=0, Light=1, Heavy=2, Low=3, Parry=4, Throw=5, Dodge=6 }
+pub enum Move { #[default] None=0, Light=1, Heavy=2, Low=3, Parry=4, Throw=5, Dodge=6, Sweep=7, GroundStrike=8 }
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Stun { #[default] None=0, Hit=1, Block=2, Parried=3, Grabbed=4, Knockdown=5, Wakeup=6, ThrowRecovery=7, ThrowBreak=8 }
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ResultKind { #[default] None=0, Hit=1, Blocked=2, Parried=3, ParrySuccess=4, ThrowPending=5, ThrowHit=6, ThrowBroken=7, Dodged=8, DodgeSuccess=9 }
+pub enum ResultKind { #[default] None=0, Hit=1, Blocked=2, Parried=3, ParrySuccess=4, ThrowPending=5, ThrowHit=6, ThrowBroken=7, Dodged=8, DodgeSuccess=9, GroundHit=10 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Level { Mid, Overhead, Low }
+pub enum Level { Mid, Overhead, Low, Grounded }
 
 pub const THROW_ACTIVE: u8 = 5;
 pub const THROW_TOTAL: u8 = 22;
@@ -22,6 +22,10 @@ pub const THROW_RECOVERY: u8 = 12;
 pub const THROW_BREAK_RECOVERY: u8 = 10;
 pub const KNOCKDOWN_TICKS: u8 = 18;
 pub const WAKEUP_TICKS: u8 = 6;
+pub const MIN_DOWN_TICKS: u8 = 6;
+pub const RISE_ROLL_SPEED: i32 = 9;
+pub const GROUND_DAMAGE: u16 = 45;
+pub const GROUNDSTOP_TICKS: u8 = 2;
 pub const DODGE_TOTAL: u8 = 16;
 // The slot survives five unfrozen ticks, including the capture tick.
 pub const BUFFER_TICKS: u8 = 5;
@@ -30,7 +34,8 @@ pub const PARRYSTOP_TICKS: u8 = 3;
 
 pub fn impact_stop(action:Move,result:ResultKind)->u8 {
     match result {
-        ResultKind::Hit=>match action { Move::Heavy=>5,Move::Low=>4,_=>3 },
+        ResultKind::Hit=>match action { Move::Heavy=>5,Move::Low|Move::Sweep=>4,_=>3 },
+        ResultKind::GroundHit=>GROUNDSTOP_TICKS,
         ResultKind::Blocked=>BLOCKSTOP_TICKS,
         ResultKind::Parried=>PARRYSTOP_TICKS,
         _=>0,
@@ -64,6 +69,8 @@ impl Move {
             Self::Light => Some(MoveData { active:4,total:12,damage:80,range:120,hitstun:10,blockstun:6,level:Level::Mid }),
             Self::Heavy => Some(MoveData { active:7,total:24,damage:140,range:145,hitstun:18,blockstun:10,level:Level::Overhead }),
             Self::Low => Some(MoveData { active:5,total:18,damage:65,range:105,hitstun:12,blockstun:7,level:Level::Low }),
+            Self::Sweep => Some(MoveData { active:8,total:19,damage:90,range:110,hitstun:KNOCKDOWN_TICKS,blockstun:10,level:Level::Low }),
+            Self::GroundStrike => Some(MoveData { active:4,total:18,damage:GROUND_DAMAGE,range:105,hitstun:0,blockstun:0,level:Level::Grounded }),
             _ => None,
         }
     }
@@ -95,14 +102,15 @@ pub fn requested(bits:u8,previous:u8,grounded:bool) -> Move {
     if grounded && bits & GUARD!=0 && bits & CROUCH==0 && edge & ATTACK!=0 { return Move::Parry; }
     if grounded && bits & GUARD!=0 && bits & CROUCH==0 && edge & JUMP!=0 { return Move::Dodge; }
     if bits & GUARD!=0 { return Move::None; }
-    if grounded && edge & HEAVY!=0 { return Move::Heavy; }
+    if grounded && bits&CROUCH==0 && edge & (ATTACK|HEAVY)==(ATTACK|HEAVY) { return Move::GroundStrike; }
+    if grounded && edge & HEAVY!=0 { return if bits&CROUCH!=0 {Move::Sweep}else{Move::Heavy}; }
     if edge & ATTACK!=0 {
         if grounded && bits & CROUCH!=0 { Move::Low } else { Move::Light }
     } else { Move::None }
 }
 
 pub fn blocks(level:Level,crouching:bool) -> bool {
-    match level { Level::Mid=>true,Level::Overhead=>!crouching,Level::Low=>crouching }
+    match level { Level::Mid=>true,Level::Overhead=>!crouching,Level::Low=>crouching,Level::Grounded=>false }
 }
 
 /// Consecutive hits scale damage and stun. First hit is full strength.
@@ -497,6 +505,171 @@ mod tests {
         assert_eq!(a.state(),truth.state());
         assert_eq!(a.state().fighters[1].health,1000);
     }
+    fn unfrozen(s:&mut State) {
+        while s.hitstop>0 {s.step([0,0]);}
+    }
+    fn down_at(left:u8)->State {
+        let mut s=close();s.fighters[1].stun=Stun::Knockdown;s.fighters[1].stun_left=left;s
+    }
+    #[test]
+    fn sweep_has_low_guard_matrix_and_knockdown() {
+        let s=strike(CROUCH|HEAVY,0);
+        assert_eq!(s.fighters[0].action,Move::Sweep);
+        assert_eq!(s.fighters[1].health,910);
+        assert_eq!(s.fighters[1].stun,Stun::Knockdown);
+        assert_eq!(s.fighters[1].stun_left,KNOCKDOWN_TICKS);
+        assert_eq!(s.hitstop,4);
+        let s=strike(CROUCH|HEAVY,GUARD);
+        assert_eq!(s.fighters[1].stun,Stun::Knockdown);
+        let s=strike(CROUCH|HEAVY,GUARD|CROUCH);
+        assert_eq!(s.fighters[1].health,1000);assert_eq!(s.fighters[1].stun,Stun::Block);
+        assert_eq!(s.fighters[1].stun_left,10);
+        let mut s=close();s.fighters[0].action=Move::Sweep;s.fighters[0].age=7;
+        s.fighters[1].y=5;s.step([0,0]);assert_eq!(s.fighters[1].health,1000);
+    }
+    #[test]
+    fn ground_strike_chord_requires_both_fresh_and_grounded() {
+        assert_eq!(requested(ATTACK|HEAVY,0,true),Move::GroundStrike);
+        assert_eq!(requested(ATTACK|HEAVY,ATTACK,true),Move::Heavy);
+        assert_eq!(requested(ATTACK|HEAVY,HEAVY,true),Move::Light);
+        assert_eq!(requested(ATTACK|HEAVY,0,false),Move::Light);
+        assert_eq!(requested(ATTACK|HEAVY|CROUCH,0,true),Move::Sweep);
+        assert_eq!(requested(ATTACK|HEAVY|GUARD,0,true),Move::Throw);
+    }
+    #[test]
+    fn sweep_followup_hits_once_without_extending_down_time() {
+        let mut s=strike(CROUCH|HEAVY,0);unfrozen(&mut s);
+        for _ in 0..11 {s.step([0,0]);}
+        assert_eq!(s.fighters[0].age,19);assert_eq!(s.fighters[1].stun_left,7);
+        s.step([ATTACK|HEAVY,0]);
+        for _ in 0..3 {s.step([0,0]);}
+        assert_eq!(s.fighters[1].health,865);
+        assert!(s.fighters[1].ground_hit);assert_eq!(s.fighters[1].stun_left,3);
+        assert_eq!(s.fighters[0].result,ResultKind::GroundHit);assert_eq!(s.hitstop,GROUNDSTOP_TICKS);
+        assert_eq!(s.fighters[1].combo_damage,GROUND_DAMAGE);
+        unfrozen(&mut s);
+        // Artificial second active contact while still down: cap is explicit,
+        // not an accidental consequence of current recovery durations.
+        s.fighters[0].action=Move::GroundStrike;s.fighters[0].age=3;
+        s.step([0,0]);assert_eq!(s.fighters[1].health,865);
+        assert_eq!(s.fighters[1].stun_left,2);
+        s.step([0,0]);s.step([0,0]);assert_eq!(s.fighters[1].stun,Stun::Wakeup);
+        assert!(!s.fighters[1].ground_hit);
+    }
+    #[test]
+    fn throw_also_allows_ground_hit_but_not_ordinary_strike() {
+        let mut s=grab(0);
+        for _ in 0..THROW_BREAK_TICKS {s.step([0,0]);}
+        for _ in 0..THROW_RECOVERY {s.step([0,0]);}
+        s.step([ATTACK|HEAVY,0]);for _ in 0..3 {s.step([0,0]);}
+        assert_eq!(s.fighters[1].health,835);assert!(s.fighters[1].ground_hit);
+        let mut s=down_at(10);
+        s.fighters[0].action=Move::Heavy;s.fighters[0].age=6;s.step([0,0]);
+        assert_eq!(s.fighters[1].health,1000);
+    }
+    #[test]
+    fn ground_strike_whiffs_standing_airborne_out_of_range_or_wakeup() {
+        let mut s=strike(ATTACK|HEAVY,0);assert_eq!(s.fighters[1].health,1000);assert_eq!(s.hitstop,0);
+        s=down_at(10);s.fighters[0].x=-200;s.step([ATTACK|HEAVY,0]);
+        for _ in 0..3 {s.step([0,0]);}
+        assert_eq!(s.fighters[1].health,1000);
+        for (stun,left,y) in [(Stun::Wakeup,4,0),(Stun::Knockdown,1,0),(Stun::None,0,8)] {
+            let mut s=close();s.fighters[1].stun=stun;s.fighters[1].stun_left=left;s.fighters[1].y=y;
+            s.fighters[0].action=Move::GroundStrike;s.fighters[0].age=3;
+            s.step([0,0]);assert_eq!(s.fighters[1].health,1000);
+        }
+    }
+    #[test]
+    fn quick_rise_requires_minimum_and_fresh_jump_not_held_input() {
+        let mut s=down_at(KNOCKDOWN_TICKS);
+        for _ in 0..7 {s.step([0,JUMP]);}
+        assert_eq!(s.fighters[1].stun,Stun::Knockdown);assert_eq!(s.fighters[1].stun_left,11);
+        s.step([0,0]);s.step([0,JUMP]);
+        assert_eq!(s.fighters[1].stun,Stun::Wakeup);
+        assert_eq!(s.fighters[1].stun_left,WAKEUP_TICKS);assert_eq!(s.fighters[1].rise_dir,0);
+        for _ in 0..WAKEUP_TICKS {s.step([0,JUMP]);}
+        s.step([0,JUMP]);assert_eq!(s.fighters[1].y,0); // no repeated jump
+        s.step([0,0]);s.step([0,JUMP]);assert!(s.fighters[1].y>0);
+    }
+    #[test]
+    fn same_tick_quick_rise_prevents_ground_strike() {
+        let mut s=down_at(KNOCKDOWN_TICKS-MIN_DOWN_TICKS);
+        s.fighters[0].action=Move::GroundStrike;s.fighters[0].age=3;
+        let mut hit=s;hit.step([0,0]);assert_eq!(hit.fighters[1].health,955);
+        s.step([0,JUMP]);assert_eq!(s.fighters[1].health,1000);
+        assert_eq!(s.fighters[1].stun,Stun::Wakeup);
+        assert_eq!(s.hitstop,0);
+    }
+    #[test]
+    fn directional_rise_roll_is_fixed_in_world_space_and_protected() {
+        let mut s=down_at(12);let x=s.fighters[1].x;
+        s.step([0,RIGHT|JUMP]);assert_eq!(s.fighters[1].rise_dir,1);
+        assert_eq!(s.fighters[1].x,x);
+        for i in 0..WAKEUP_TICKS {
+            if i==0 {s.fighters[0].action=Move::Heavy;s.fighters[0].age=6;}
+            s.step([0,LEFT|JUMP]);
+            assert_eq!(s.fighters[1].x,x+i32::from(i+1)*RISE_ROLL_SPEED);
+            assert_eq!(s.fighters[1].health,1000);
+        }
+        assert_eq!(s.fighters[1].stun,Stun::None);assert_eq!(s.fighters[1].rise_dir,0);
+        let mut s=down_at(12);s.fighters[1].x=995;s.step([0,RIGHT|JUMP]);
+        for _ in 0..WAKEUP_TICKS {s.step([0,0]);}
+        assert_eq!(s.fighters[1].x,1000);
+        let mut s=down_at(12);s.step([0,LEFT|RIGHT|JUMP]);assert_eq!(s.fighters[1].rise_dir,0);
+    }
+    #[test]
+    fn recovery_roll_toward_opponent_respects_pushbox_and_cannot_attack() {
+        let mut s=down_at(12);s.step([0,LEFT|JUMP]);
+        for _ in 0..WAKEUP_TICKS {
+            s.step([0,ATTACK]);
+            assert!(s.fighters[1].x-s.fighters[0].x>=48);
+            assert_eq!(s.fighters[1].action,Move::None);
+        }
+        assert_eq!(s.fighters[1].stun,Stun::None);
+        assert_eq!(s.fighters[1].rise_dir,0);
+    }
+    #[test]
+    fn ground_ko_is_clamped_and_roll_stops_at_round_end() {
+        let mut s=down_at(12);s.fighters[1].health=20;
+        s.fighters[0].action=Move::GroundStrike;s.fighters[0].age=3;s.step([0,0]);
+        assert_eq!(s.fighters[1].health,0);assert_eq!(s.fighters[1].combo_damage,20);
+        assert_eq!(s.hitstop,0);let before=s;s.step([0,JUMP]);assert_eq!(s,before);
+        let mut s=down_at(12);s.remaining=2;s.step([0,RIGHT|JUMP]);
+        s.step([0,0]);assert_eq!(s.remaining,0);assert_eq!(s.fighters[1].rise_dir,0);
+        let before=s;s.step([0,0]);assert_eq!(s,before);s.reset();assert_eq!(s,State::default());
+    }
+    #[test]
+    fn normal_strike_can_hit_after_wakeup_but_not_final_locked_tick() {
+        let mut s=down_at(12);s.step([0,JUMP]);
+        for _ in 1..WAKEUP_TICKS {s.step([0,0]);}
+        s.fighters[0].action=Move::Light;s.fighters[0].age=3;
+        s.step([0,0]);assert_eq!(s.fighters[1].health,1000);assert_eq!(s.fighters[1].stun,Stun::None);
+        s.fighters[0].age=3;s.step([0,0]);assert_eq!(s.fighters[1].health,920);
+    }
+    #[test]
+    fn rollback_rise_correction_reverses_ground_damage_and_rolls() {
+        use crate::rollback::Session;
+        let mut start=down_at(12);
+        start.fighters[0].action=Move::GroundStrike;start.fighters[0].age=3;
+        let mut predicted=Session::new(start,32);let mut truth=Session::new(start,32);
+        for f in 0..10 {predicted.advance([0,0]).unwrap();truth.advance([0,if f==0 {RIGHT|JUMP}else{0}]).unwrap();}
+        assert_eq!(predicted.state().fighters[1].health,955);
+        predicted.correct(0,[0,RIGHT|JUMP]).unwrap();
+        assert_eq!(predicted.state(),truth.state());assert_eq!(truth.state().fighters[1].health,1000);
+    }
+    #[test]
+    fn replay_seek_restores_sweep_ground_hit_and_rise_roll() {
+        let mut trace=vec![[RIGHT,LEFT];12];trace.push([CROUCH|HEAVY,0]);
+        trace.extend([[0,0];7+4+11]);trace.push([ATTACK|HEAVY,0]);trace.extend([[0,0];3]);
+        trace.extend([[0,0];2]);trace.push([0,RIGHT|JUMP]);trace.extend([[0,0];8]);
+        let replay=Replay::from_inputs(trace).unwrap();
+        let decoded=Replay::decode(&replay.encode()).unwrap();
+        let mut s=decoded.state_at(39).unwrap();
+        assert!(s.fighters[1].ground_hit);assert_eq!(s.fighters[1].health,865);
+        assert_eq!(decoded.state_at(42).unwrap().fighters[1].rise_dir,1);
+        for &input in &decoded.inputs()[39..] {s.step(input);}
+        assert_eq!(s.checksum(),decoded.final_checksum());
+    }
     #[test]
     fn mixed_moves_rollback_and_replay_stay_deterministic() {
         let mut lab=LatencyLab::new(State::default());
@@ -513,6 +686,6 @@ mod tests {
         assert_eq!(lab.peer().state(),truth);
         let replay=Replay::from_inputs(trace).unwrap();
         assert_eq!(Replay::decode(&replay.encode()).unwrap().state_at(replay.len()).unwrap(),truth);
-        assert_eq!(truth.canonical_bytes()[0],5);
+        assert_eq!(truth.canonical_bytes()[0],6);
     }
 }
