@@ -3,7 +3,7 @@ use crate::{State, ROUND_TICKS};
 const MAGIC: &[u8;4] = b"ZFRP";
 const FORMAT: u16 = 1;
 // Bump on incompatible simulation or default-state changes (not transport changes).
-const COMBAT_REVISION: u16 = 3;
+const COMBAT_REVISION: u16 = 4;
 const HEADER: usize = 28;
 pub const MAX_FRAMES: usize = ROUND_TICKS as usize;
 pub const MAX_BYTES: usize = HEADER + MAX_FRAMES*2;
@@ -83,7 +83,7 @@ mod tests {
         let replay=Replay::from_inputs(vec![[RIGHT,JUMP];32]).unwrap();
         let bytes=replay.encode();
         for n in 0..bytes.len() { assert!(Replay::decode(&bytes[..n]).is_err()); }
-        for (index,value,error) in [(0,0,Error::Magic),(4,2,Error::Version),(6,2,Error::Version),(8,255,Error::Length),(12,bytes[12]^1,Error::Checksum),(20,bytes[20]^1,Error::Checksum),(28,255,Error::Input)] {
+        for (index,value,error) in [(0,0,Error::Magic),(4,2,Error::Version),(6,3,Error::Version),(8,255,Error::Length),(12,bytes[12]^1,Error::Checksum),(20,bytes[20]^1,Error::Checksum),(28,255,Error::Input)] {
             let mut mutated=bytes.clone(); mutated[index]=value;
             assert_eq!(Replay::decode(&mutated),Err(error));
         }
