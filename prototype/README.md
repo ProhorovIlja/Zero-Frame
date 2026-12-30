@@ -156,7 +156,7 @@ implementation does not include GGRS code.
 ## Confirmed checksums, pacing and timeout (control protocol v2)
 
 The control datagram is now 64 bytes, incompatible with v1. The input datagram
-format is unchanged. Current rules revision is 4. Clients must run the same build.
+format is unchanged. Current rules revision is 5. Clients must run the same build.
 Every 8 confirmed simulation frames, the endpoint records a diagnostic checksum
 of the state at that boundary, never the predicted state. A stop-and-wait
 exchange repeats each checkpoint until the other client reports verification;
@@ -221,7 +221,7 @@ and current attack phase, stun, result and latest received combo; no measured
 frame advantage or per-limb hitboxes are implemented yet. Debug range overlays represent the
 existing center-distance tests, not animated geometry.
 
-Replay format `ZFRP` v1, combat revision 3: a fixed little-endian 28-byte header
+Replay format `ZFRP` v1, combat revision 4: a fixed little-endian 28-byte header
 and two input bytes per frame, capped at 11,908 bytes. Length, magic/version,
 input masks, no frames after round end, trace and final diagnostic checksums are
 validated before replacing live state. The file contains no executable scripts,
@@ -267,7 +267,7 @@ Its ages 1–4 can parry a strike, then ages 5–18 are vulnerable recovery.
 Success stops the attacker for 16 frames and clears the defender's parry action.
 The attacker cannot guard-cancel an active attack. Light can cancel to heavy
 or low on fresh input immediately after hit at age 4 through age 6 (three
-possible next ticks), never on block/whiff. Heavy/low cannot cancel. Consecutive
+possible next unfrozen ticks), or via a strike buffered during the confirmed hitstop, never on block/whiff. Heavy/low cannot cancel. Consecutive
 hits scale damage by 15 percentage points per prior hit with a 35% floor and
 reduce hitstun by two ticks per prior hit with a four-tick floor. This is a
 limited chain prototype, not proof against all infinite sequences.
@@ -277,11 +277,11 @@ simultaneous hits trade independently of iteration order. Collision remains
 center-distance based, not directional per-limb animation hitboxes. HUD H
 shows diagnostic reach, not actual mesh collision. Numeric combo damage is
 damage received during the latest hit sequence, retained until the next hit
-sequence or reset. No meter, chip, hitstop, grounded attacks, air combos, character move lists or final balance are implemented by this stage.
+sequence or reset. No meter, chip, grounded attacks, air combos, character move lists or final balance are implemented by this stage.
 
 Input bits 5 and 6 now represent heavy and crouch. Bit 7 is reserved and invalid
-for wire/replay/training. Canonical state serialization is v3; replay combat
-revision is 3 and transport rules revision is 4. Previous combat replays and
+for wire/replay/training. Canonical state serialization is v4; replay combat
+revision is 4 and transport rules revision is 5. Previous combat replays and
 previous build handshakes are rejected rather than silently misinterpreted.
 The replay file header/layout and UDP packet layout remain unchanged.
 
@@ -319,3 +319,40 @@ and the HUD shows a break prompt plus debug poses for knockdown/wakeup.
 
 Reference for terminology: [Fighting Game Glossary](https://glossary.infil.net/).
 Only generic mechanics were studied; no source or assets were copied.
+
+
+## Impact stop and bounded strike input buffer
+
+Strike contact triggers a shared deterministic impact freeze on the following
+ticks: light hit 3, heavy hit 5, low hit 4, block 2, parry 3. Simultaneous
+contacts use the maximum, not the sum. Whiffs, dodges and throws add no
+impact stop. Movement, gravity, move age and stun countdowns freeze for both
+fighters; the 60 Hz session and round clock still advance. The active contact
+is not repeated and damage is applied once. A terminal round clears freeze
+and any pending strikes rather than delaying the result.
+
+The single-slot strike buffer remembers a fresh light, heavy or crouching low
+during recovery, stun or impact stop, except the pending throw-break window. The newest strike replaces the previous
+one, expires after five non-frozen ticks (including capture on a normal tick)
+and is consumed once when legal. Freeze does not age the buffer; releases
+still update previous inputs. Held attacks never generate repeat presses.
+Guard or a fresh jump without a simultaneous strike clears the pending strike,
+as does a newly inflicted stun. Heavy and low require ground at capture and execution. Defensive chords,
+jump, movement and throw-tech inputs themselves are not buffered.
+
+A confirmed light may use a heavy/low buffered during its confirmed hitstop
+on the first legal cancel tick. A strike entered before confirmation or on
+block/whiff cannot automatically use the cancel window; it may only execute
+as a normal move if still valid when recovery ends. Hitstop is not part of
+startup/active/recovery measurements. This is a fixed provisional buffer,
+not a motion-input parser, option-select system or finalized accessibility
+policy.
+
+Freeze, buffered move, remaining lifetime and cancel eligibility are in
+canonical state v4. The native bridge exposes input_buffer_status() with
+[stop, P1 move, P1 lifetime, P2 move, P2 lifetime]; the debug HUD shows
+impact stop and, when H diagnostics are enabled, queued strikes.
+
+Reference: [Fighting Game Glossary: Hitstop](https://glossary.infil.net/?t=Hitstop).
+Reviewed the public [Ikemen GO project](https://github.com/ikemen-engine/Ikemen-GO/)
+as an engine reference; no code or assets were imported.
