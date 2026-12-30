@@ -11,7 +11,7 @@ const MAX_CHECK_BACKLOG: u64 = 64;
 pub const MAX_LEAD: u64 = 8;
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 // Bump on incompatible combat rules, serialization or session protocol changes.
-const RULES_REVISION: u16 = 15;
+const RULES_REVISION: u16 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error { Configuration, Format, Context, Rules, AckAhead, Future, Conflict, Simulation, Desync, Checkpoint, Timeout }
@@ -234,11 +234,14 @@ impl LoopbackLink {
         Self::bind_with_config(local_port,remote_port,session,player,pair,[crate::controls::Style::Classic;2])
     }
     pub fn bind_with_config(local_port:u16,remote_port:u16,session:u64,player:u8,pair:[crate::moveset::Moveset;2],styles:[crate::controls::Style;2])->std::io::Result<Self> {
+        Self::bind_with_profiles(local_port,remote_port,session,player,pair,styles,[crate::profiles::Profile::Balanced;2])
+    }
+    pub fn bind_with_profiles(local_port:u16,remote_port:u16,session:u64,player:u8,pair:[crate::moveset::Moveset;2],styles:[crate::controls::Style;2],profiles:[crate::profiles::Profile;2])->std::io::Result<Self> {
         use std::{io::{Error,ErrorKind},net::{Ipv4Addr,UdpSocket}};
         if remote_port==0 || local_port==remote_port {
             return Err(Error::new(ErrorKind::InvalidInput,"invalid ports"));
         }
-        let endpoint=Endpoint::new(State::with_config(pair,styles),session,player).map_err(|_| Error::new(ErrorKind::InvalidInput,"invalid session/player"))?;
+        let endpoint=Endpoint::new(State::with_profiles(pair,styles,profiles),session,player).map_err(|_| Error::new(ErrorKind::InvalidInput,"invalid session/player"))?;
         let socket=UdpSocket::bind((Ipv4Addr::LOCALHOST,local_port))?;
         socket.connect((Ipv4Addr::LOCALHOST,remote_port))?;
         socket.set_nonblocking(true)?;
