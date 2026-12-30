@@ -3,7 +3,7 @@ use crate::{State, ROUND_TICKS,moveset::{self,Moveset},controls::{self,Style}};
 const MAGIC: &[u8;4] = b"ZFRP";
 const FORMAT: u16 = 4;
 // Bump on incompatible simulation or default-state changes (not transport changes).
-const COMBAT_REVISION: u16 = 13;
+const COMBAT_REVISION: u16 = 14;
 const STYLE_OFFSET:usize=28+moveset::SLOT_COUNT*2;
 const HEADER:usize=STYLE_OFFSET+2;
 pub const MAX_FRAMES: usize = ROUND_TICKS as usize;
