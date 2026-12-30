@@ -2,6 +2,7 @@
 pub mod combat;
 pub mod movement;
 pub mod moveset;
+pub mod geometry;
 use moveset::Moveset;
 use movement::Motion;
 use combat::{Move, Stun, ResultKind, Level};
@@ -26,6 +27,7 @@ pub struct Fighter {
     pub ground_hit: bool, pub rise_dir: i8,
     pub escape_available: bool, pub escape_queued: bool,
     pub moveset: Moveset,
+    pub crouched: bool,
 }
 impl Fighter {
     pub fn move_data(&self)->Option<combat::MoveData> {self.moveset.data(self.action)}
@@ -74,7 +76,7 @@ pub struct State { pub tick:u32,pub remaining:u32,pub fighters:[Fighter;2],pub t
 impl Default for State {
     fn default() -> Self {
         let f = Fighter { x:-100,y:0,vy:0,health:1000,age:0,facing:1,previous:0,
-            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0,buffered:Move::None,buffer_left:0,buffer_cancel:false,motion:Motion::default(),ground_hit:false,rise_dir:0,escape_available:true,escape_queued:false,moveset:Moveset::default() };
+            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0,buffered:Move::None,buffer_left:0,buffer_cancel:false,motion:Motion::default(),ground_hit:false,rise_dir:0,escape_available:true,escape_queued:false,moveset:Moveset::default(),crouched:false };
         Self { tick:0,remaining:ROUND_TICKS,fighters:[f,Fighter { x:100,facing:-1,..f }],throw_hold:None,hitstop:0 }
     }
 }
@@ -84,9 +86,9 @@ impl State {
     }
     pub fn movesets(&self)->[Moveset;2] {self.fighters.map(|f| f.moveset)}
     pub fn reset(&mut self) { *self = Self::with_movesets(self.movesets()); }
-    /// Canonical encoding v8 includes all combat state, independent of struct padding.
+    /// Canonical encoding v9 includes all combat state, independent of struct padding.
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        let mut b=vec![8];
+        let mut b=vec![9];
         b.extend(self.tick.to_le_bytes()); b.extend(self.remaining.to_le_bytes());
         b.push(self.hitstop);
         b.extend(self.throw_hold.map_or([0,0,0],|h|[1,h.attacker,h.remaining]));
@@ -99,6 +101,7 @@ impl State {
             b.extend(f.motion.canonical());
             b.extend([u8::from(f.ground_hit),f.rise_dir as u8,u8::from(f.escape_available),u8::from(f.escape_queued)]);
             b.extend(f.moveset.ids());
+            b.push(u8::from(f.crouched));
         }
         b
     }
@@ -189,6 +192,8 @@ impl State {
             f.y=(f.y+f.vy).max(0);
             f.vy=if f.y==0 {0}else{f.vy-2};
             if !grounded && f.y==0 {f.motion.landed();}
+            f.crouched=f.y==0 && (matches!(f.action,Move::Low|Move::Sweep) ||
+                (f.action==Move::None && !dashing[i] && bits&CROUCH!=0));
             f.motion.age_tap();
             f.previous=bits;
             f.age_buffer();
@@ -211,7 +216,7 @@ impl State {
         for i in 0..2 {
             let a=current[i]; let b=current[1-i];
             let Some(data)=a.move_data() else {continue};
-            if a.age!=data.active || a.x.abs_diff(b.x)>data.range || a.y.abs_diff(b.y)>48 {continue;}
+            if !geometry::strike_overlaps(&a,&b) {continue;}
             if data.level==Level::Grounded {
                 // Both snapshots must still be downed: a same-tick rise beats
                 // ground contact. One hit per knockdown, no stun refresh.
