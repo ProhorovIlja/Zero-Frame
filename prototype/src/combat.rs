@@ -3,7 +3,7 @@
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Move { #[default] None=0, Light=1, Heavy=2, Low=3, Parry=4, Throw=5, Dodge=6, Sweep=7, GroundStrike=8, ArcDrive=9, ReturnKick=10 }
+pub enum Move { #[default] None=0, Light=1, Heavy=2, Low=3, Parry=4, Throw=5, Dodge=6, Sweep=7, GroundStrike=8, ForwardSpecial=9, BackSpecial=10 }
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Stun { #[default] None=0, Hit=1, Block=2, Parried=3, Grabbed=4, Knockdown=5, Wakeup=6, ThrowRecovery=7, ThrowBreak=8, EscapeStartup=9, EscapeRecovery=10, EscapeRecoil=11 }
@@ -862,6 +862,6 @@ mod tests {
         assert_eq!(lab.peer().state(),truth);
         let replay=Replay::from_inputs(trace).unwrap();
         assert_eq!(Replay::decode(&replay.encode()).unwrap().state_at(replay.len()).unwrap(),truth);
-        assert_eq!(truth.canonical_bytes()[0],12);
+        assert_eq!(truth.canonical_bytes()[0],13);
     }
 }
