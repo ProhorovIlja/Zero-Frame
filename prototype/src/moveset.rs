@@ -28,9 +28,17 @@ pub const CATALOG:[StrikeDef;10]=[
     entry(8,Move::GroundStrike,"Ground palm",4,18,GROUND_DAMAGE,105,0,0,Level::Grounded,&[frame(0,0,18),frame(-6,0,16)]),
     entry(9,Move::GroundStrike,"Ground heel",5,21,55,95,0,0,Level::Grounded,&[frame(0,0,12),frame(-4,0,16),frame(-10,0,14)]),
 ];
-pub fn definition(id:u8)->Option<StrikeDef> {CATALOG.get(usize::from(id)).copied().filter(|d|d.id==id)}
+/// Provisional universal motion strikes, independent of the five loadout slots.
+pub const COMMAND_STRIKES:[StrikeDef;2]=[
+    entry(10,Move::ArcDrive,"Arc drive",9,30,105,165,14,9,Level::Mid,&[frame(0,28,66),frame(-4,30,72),frame(-16,28,60)]),
+    entry(11,Move::ReturnKick,"Return kick",8,28,90,135,13,8,Level::Overhead,&[frame(0,42,92),frame(-8,34,82)]),
+];
+pub fn definition(id:u8)->Option<StrikeDef> {
+    CATALOG.get(usize::from(id)).copied().or_else(||COMMAND_STRIKES.iter().find(|d|d.id==id).copied())
+}
 pub fn next_id(id:u8)->Option<u8>{
     let slot=definition(id)?.slot;
+    slot_index(slot)?;
     CATALOG.iter().skip(usize::from(id)+1).chain(CATALOG.iter()).find(|d|d.slot==slot).map(|d|d.id)
 }
 pub fn slot_index(slot:Move)->Option<usize>{SLOTS.iter().position(|&s|s==slot)}
@@ -48,7 +56,7 @@ impl Moveset {
         Ok(Self(ids))
     }
     pub fn ids(self)->[u8;SLOT_COUNT]{self.0}
-    pub fn selected(self,slot:Move)->Option<StrikeDef>{slot_index(slot).and_then(|i|definition(self.0[i]))}
+    pub fn selected(self,slot:Move)->Option<StrikeDef>{slot_index(slot).and_then(|i|definition(self.0[i])).or_else(||COMMAND_STRIKES.iter().find(|d|d.slot==slot).copied())}
     pub fn data(self,slot:Move)->Option<MoveData>{self.selected(slot).map(|d|d.data)}
 }
 pub fn encode_pair(pair:[Moveset;2])->[u8;SLOT_COUNT*2]{
