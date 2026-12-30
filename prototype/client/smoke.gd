@@ -200,13 +200,35 @@ func _initialize() -> void:
 	ok = check(c.rollback_stats()[0] == 1 and c.rollback_stats()[1] == 0, "latency reset") and ok
 	c.set_latency_lab(false)
 	ok = check(not c.step(-1,0) and c.rollback_stats()[1] == 0, "invalid input rejection") and ok
+	# Custom strike compatibility, replay identity and mode transition.
+	var custom: Object = ClassDB.instantiate("CombatBridge")
+	var pair := PackedInt32Array([1,3,5,7,9,0,2,4,6,8])
+	ok = check(not custom.configure_loadouts(PackedInt32Array([2,2,4,6,8,0,2,4,6,8])),"incompatible slot rejected") and ok
+	ok = check(custom.configure_loadouts(pair) and custom.loadouts() == pair,"custom pair selected") and ok
+	for i in range(12): custom.step(2,1)
+	custom.step(4,0)
+	for i in range(3): custom.step(0,0)
+	ok = check(custom.frame_data()[1] == 1 and custom.frame_data()[9] == 145 and custom.frame_data()[10] == 5 and custom.active_move_id(0) == 1,"variant frame data") and ok
+	custom.step(0,0)
+	ok = check(custom.snapshot()[9] == 925 and custom.frame_data()[1] == 2,"variant actual damage and timing") and ok
+	ok = check(not custom.configure_loadouts(pair),"mid-round loadout rejected") and ok
+	var variant_replay: PackedByteArray = custom.replay_bytes()
+	var restored: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(restored.load_replay(variant_replay) and restored.loadouts() == pair and restored.seek_replay(17) and restored.checksum() == custom.checksum(),"custom replay restores exact pair") and ok
+	custom.reset()
+	ok = check(custom.loadouts() == pair,"reset keeps pair") and ok
+	custom.set_latency_lab(true)
+	ok = check(custom.loadouts() == pair and not custom.configure_loadouts(pair),"latency mode locks pair") and ok
+	custom.set_latency_lab(false)
+	ok = check(custom.loadouts() == pair,"local mode preserves pair") and ok
+	if ok: print("MOVESET_SMOKE=PASS")
 	# Native replay and dummy integration, including binary file I/O.
 	var training: Object = ClassDB.instantiate("CombatBridge")
 	for i in range(120):
 		training.step(4 if i % 17 == 0 else 2,1)
 	var original: String = training.checksum()
 	var replay: PackedByteArray = training.replay_bytes()
-	ok = check(replay.size() == 268 and training.replay_current(), "recorded replay") and ok
+	ok = check(replay.size() == 278 and training.replay_current(), "recorded replay") and ok
 	for i in range(120): training.step(8,16)
 	ok = check(training.checksum() == original and training.training_stats()[1] == 120, "complete replay") and ok
 	ok = check(training.seek_replay(40) and training.takeover_replay(0), "replay takeover") and ok
@@ -257,6 +279,12 @@ func _initialize() -> void:
 	event.pressed = true
 	scene._unhandled_key_input(event)
 	ok = check(scene.core.training_stats()[0] == 1, "scene replay shortcut") and ok
+	scene.core.reset()
+	event.physical_keycode = KEY_F12
+	scene._unhandled_key_input(event)
+	event.physical_keycode = KEY_F10
+	scene._unhandled_key_input(event)
+	ok = check(scene.core.loadouts()[1] == 3 and scene.snapshot[0] == 0 and scene.paused,"scene custom new-round shortcut") and ok
 	scene.queue_free()
 	if ok: print("NATIVE_BRIDGE_SMOKE=PASS")
 	quit(0 if ok else 1)
