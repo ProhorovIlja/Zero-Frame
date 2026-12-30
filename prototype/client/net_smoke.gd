@@ -8,17 +8,25 @@ var linger := 0
 var custom_mode := false
 var late_mode := false
 var command_mode := false
+var modern_mode := false
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 4 and (args.size() != 5 or args[4] not in ["custom","late","commands"]):
+	if args.size() != 4 and (args.size() != 5 or args[4] not in ["custom","late","commands","modern"]):
 		push_error("Expected local_port remote_port session player")
 		quit(2)
 		return
 	bridge = ClassDB.instantiate("CombatBridge")
 	reference = ClassDB.instantiate("CombatBridge")
 	command_mode = args.size() == 5 and args[4] == "commands"
-	custom_mode = args.size() == 5 and not command_mode
+	modern_mode = args.size() == 5 and args[4] == "modern"
+	if modern_mode:
+		var styles := PackedInt32Array([1,0])
+		if not bridge.configure_styles(styles) or not reference.configure_styles(styles):
+			push_error("Modern styles setup failed")
+			quit(15)
+			return
+	custom_mode = args.size() == 5 and not command_mode and not modern_mode
 	late_mode = custom_mode and args[4] == "late"
 	if custom_mode:
 		var ids := PackedInt32Array([1,2,4,6,8,0,3,5,7,9])
@@ -33,6 +41,12 @@ func _initialize() -> void:
 	for i in range(TARGET):
 		var bits := input_pair(i)
 		reference.step(bits[0],bits[1])
+		if modern_mode:
+			if (i == 12 and (reference.active_move_id(0) != 10 or reference.execution_status()[0] != 1)) or (i == 20 and reference.snapshot()[9] != 916) or (i == 62 and (reference.active_move_id(1) != 11 or reference.execution_status()[2] != 0)) or (i == 69 and reference.snapshot()[4] != 910):
+				push_error("Modern reference did not verify shortcut vs manual damage")
+				quit(16)
+				return
+			continue
 		if command_mode:
 			if (i == 14 and reference.active_move_id(0) != 10) or (i == 22 and (reference.snapshot()[9] != 895 or reference.strike_window()[2] != 9)) or (i == 62 and reference.active_move_id(1) != 11) or (i == 69 and (reference.snapshot()[4] != 910 or reference.strike_window()[5] != 8)):
 				push_error("Command reference did not execute both motion strikes")
@@ -70,6 +84,14 @@ func _initialize() -> void:
 	physics_frame.connect(tick)
 
 func input_pair(frame: int) -> Array[int]:
+	if modern_mode:
+		if frame < 12: return [2,1]
+		if frame == 12: return [128,0]
+		if frame == 60: return [0,64]
+		if frame == 61: return [0,66]
+		if frame == 62: return [0,6]
+		if frame < 100: return [0,0]
+		return [4 if frame % 17 == 0 else 2, 68 if frame % 23 == 0 else 1]
 	if command_mode:
 		if frame < 12: return [2,1]
 		if frame == 12: return [64,0]
