@@ -25,10 +25,19 @@ func run()->void:
 	for i in range(400):
 		core.step(0,0)
 		scene.arena.sync(core)
+		scene.audio.sync(core)
 		if core.snapshot()[4]<1000:
 			damaged=true
 			break
 	if not check(damaged,"Bot could not hit player"):return
+	# All three shipped audio files must load; contact plays only once.
+	for sample in scene.audio.samples:
+		if not check(sample!=null and sample.get_length()>0.0,"Missing impact sample"):return
+	var count: int=scene.audio.triggered
+	if not check(count>0,"Impact audio was not emitted"):return
+	scene.audio.sync(core)
+	if not check(scene.audio.triggered==count,"Impact audio repeated within tick"):return
+	print("PRACTICE_AUDIO=PASS")
 	core.practice_set_bot(0)
 	for i in range(250): core.step(0,0)
 	if not check(core.snapshot()[4]==1000,"Health did not refill"):return
@@ -44,6 +53,9 @@ func run()->void:
 	else:
 		print("CC0_MANNEQUIN=OPTIONAL_NOT_INSTALLED")
 	print("PRACTICE_SMOKE=PASS")
+	scene.audio.toggle_mute()
+	await create_timer(0.2).timeout
+	await process_frame
 	scene.queue_free()
 	await process_frame
 	quit()

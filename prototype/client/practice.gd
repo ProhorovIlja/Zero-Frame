@@ -1,4 +1,5 @@
 extends Node2D
+const PracticeAudio = preload("res://practice_audio.gd")
 const Arena3D = preload("res://arena_3d.gd")
 const BOT_NAMES := ["Idle", "Standing guard", "Low guard", "Repeat attack", "Sparring"]
 const PHASES := ["Ready","Startup","Active","Recovery","Hitstun","Blockstun","Parried","Grabbed","Down","Wakeup","Throw recovery","Throw break","Escape startup","Escape recovery","Escape recoil"]
@@ -8,6 +9,7 @@ const KEYS := [KEY_A,KEY_D,KEY_F,KEY_W,KEY_G,KEY_E,KEY_S]
 const PAD := [JOY_BUTTON_DPAD_LEFT,JOY_BUTTON_DPAD_RIGHT,JOY_BUTTON_X,JOY_BUTTON_A,JOY_BUTTON_RIGHT_SHOULDER,JOY_BUTTON_Y,JOY_BUTTON_B]
 var core: Object
 var arena: Node
+var audio: Node
 var paused := false
 var boxes := false
 var modern := false
@@ -27,6 +29,8 @@ func _ready() -> void:
 	arena = Arena3D.new()
 	add_child(arena)
 	arena.enable_mannequin()
+	audio = PracticeAudio.new()
+	add_child(audio)
 	queue_redraw()
 
 func input_bits() -> int:
@@ -47,6 +51,7 @@ func advance_frame() -> void:
 	if not core.step(input_bits(),0):
 		failed = true
 		paused = true
+	audio.sync(core)
 	queue_redraw()
 
 func _physics_process(_dt: float) -> void:
@@ -60,7 +65,9 @@ func _physics_process(_dt: float) -> void:
 	var edge := pad & ~last_pad
 	last_pad = pad
 	if edge & 1: paused = not paused
-	if edge & 2: core.reset()
+	if edge & 2:
+		core.reset()
+		audio.sync(core)
 	if edge & 4: select_bot((bot+1)%BOT_NAMES.size())
 	if not paused: advance_frame()
 	else: queue_redraw()
@@ -73,7 +80,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if core == null or not event is InputEventKey or not event.pressed or event.echo: return
 	match event.physical_keycode:
 		KEY_1,KEY_2,KEY_3,KEY_4,KEY_5: select_bot(event.physical_keycode-KEY_1)
-		KEY_R: core.reset()
+		KEY_R:
+			core.reset()
+			audio.sync(core)
 		KEY_ESCAPE: paused = not paused
 		KEY_PERIOD:
 			if paused: advance_frame()
@@ -81,7 +90,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_M:
 			modern = not modern
 			core.practice_set_modern(modern)
+			audio.sync(core)
 		KEY_Z: arena.toggle_mannequin()
+		KEY_V: audio.toggle_mute()
 	queue_redraw()
 
 func line_label(at: Vector2, value: String, size: int = 18, color: Color = Color("#d6e5ec")) -> void:
@@ -123,5 +134,5 @@ func _draw() -> void:
 	line_label(Vector2(48,607),"BOT: %s  |  1 Idle  2 Stand guard  3 Low guard  4 Attack  5 Sparring" % BOT_NAMES[bot],20,COL[1])
 	line_label(Vector2(48,634),"A/D move  •  W jump  •  S crouch  •  F light  •  E heavy  •  G guard  •  double-tap dash",18)
 	line_label(Vector2(48,659),"Guard + Light/Heavy/Jump: parry/throw/dodge  •  Crouch+Heavy: sweep  •  Light+Heavy: ground strike",16)
-	line_label(Vector2(48,684),"R reset  •  Esc pause  •  . step  •  H boxes  •  Z animation preview  •  M %s  •  Gamepad supported" % ("Modern (Q special)" if modern else "Classic"),16)
+	line_label(Vector2(48,684),"R reset  •  Esc pause  •  . step  •  H boxes  •  Z preview  •  V mute  •  M %s  •  Gamepad supported" % ("Modern (Q special)" if modern else "Classic"),16)
 	line_label(Vector2(48,706),"Endless timer / automatic health refill / equal fighter geometry",14,Color("#91aab8"))

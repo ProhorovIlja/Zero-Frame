@@ -6,7 +6,7 @@ Experimental presentation of the existing deterministic Rust simulation through 
 
 The default startup is now the free training scene: no local versus, CPU match, lobby or network connection. Both fighters use the same Balanced profile and default move set. Choose a stationary dummy, standing/crouching guard, repeat attacks, or a simple reactive sparring bot (12-tick delayed observations, no access to live player input). Health refills after a quiet interval; KO resets after 45 ticks; timer never expires. All actions run through the same authoritative Rust simulation.
 
-Keys 1–5 select bot, R resets, Esc pauses, period advances one tick while paused, H toggles boxes, M switches Classic/Modern (resets), Z toggles the optional animation preview. Gamepad Start pauses, Back resets, right-stick click cycles bot. Use the existing P1 action bindings below. The procedural rig is the default for all moves; the optional CC0 mannequin previews locomotion, jump, crouch, punches and reactions, falling back to the procedural rig for unmatched moves. It is not final animation or hitbox calibration.
+Keys 1–5 select bot, R resets, Esc pauses, period advances one tick while paused, H toggles boxes, M switches Classic/Modern (resets), Z toggles the optional animation preview, V mutes the bundled CC0 impact audio. Gamepad Start pauses, Back resets, right-stick click cycles bot. Use the existing P1 action bindings below. The procedural rig is the default for all moves; the optional CC0 mannequin previews locomotion, jump, crouch, punches and reactions, falling back to the procedural rig for unmatched moves. It is not final animation or hitbox calibration.
 
 Optional one-time asset setup before importing/building (requires internet and Python 3):
 ```sh
