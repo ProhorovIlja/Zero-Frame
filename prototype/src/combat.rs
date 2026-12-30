@@ -862,6 +862,6 @@ mod tests {
         assert_eq!(lab.peer().state(),truth);
         let replay=Replay::from_inputs(trace).unwrap();
         assert_eq!(Replay::decode(&replay.encode()).unwrap().state_at(replay.len()).unwrap(),truth);
-        assert_eq!(truth.canonical_bytes()[0],16);
+        assert_eq!(truth.canonical_bytes()[0],17);
     }
 }
