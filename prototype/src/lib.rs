@@ -5,6 +5,8 @@ pub mod moveset;
 pub mod geometry;
 pub mod commands;
 pub mod controls;
+pub mod profiles;
+use profiles::Profile;
 use moveset::Moveset;
 use movement::Motion;
 use combat::{Move, Stun, ResultKind, Level};
@@ -35,6 +37,7 @@ pub struct Fighter {
     pub contact_age:u8,
     pub command:commands::Command,
     pub style:controls::Style,
+    pub profile:Profile,
     pub action_shortcut:bool, pub buffer_shortcut:bool,
 }
 impl Fighter {
@@ -95,22 +98,26 @@ pub struct State { pub tick:u32,pub remaining:u32,pub fighters:[Fighter;2],pub t
 impl Default for State {
     fn default() -> Self {
         let f = Fighter { x:-100,y:0,vy:0,health:1000,age:0,facing:1,previous:0,
-            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0,buffered:Move::None,buffer_left:0,buffer_cancel:false,motion:Motion::default(),ground_hit:false,rise_dir:0,escape_available:true,escape_queued:false,moveset:Moveset::default(),crouched:false,contact_age:0,command:commands::Command::default(),style:controls::Style::Classic,action_shortcut:false,buffer_shortcut:false };
+            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0,buffered:Move::None,buffer_left:0,buffer_cancel:false,motion:Motion::default(),ground_hit:false,rise_dir:0,escape_available:true,escape_queued:false,moveset:Moveset::default(),crouched:false,contact_age:0,command:commands::Command::default(),style:controls::Style::Classic,profile:Profile::Balanced,action_shortcut:false,buffer_shortcut:false };
         Self { tick:0,remaining:ROUND_TICKS,fighters:[f,Fighter { x:100,facing:-1,..f }],throw_hold:None,hitstop:0 }
     }
 }
 impl State {
     pub fn with_movesets(pair:[Moveset;2])->Self {Self::with_config(pair,[controls::Style::Classic;2])}
     pub fn with_config(pair:[Moveset;2],styles:[controls::Style;2])->Self {
-        let mut s=Self::default();for i in 0..2 {s.fighters[i].moveset=pair[i];s.fighters[i].style=styles[i];}s
+        Self::with_profiles(pair,styles,[Profile::Balanced;2])
+    }
+    pub fn with_profiles(pair:[Moveset;2],styles:[controls::Style;2],profiles:[Profile;2])->Self {
+        let mut s=Self::default();for i in 0..2 {s.fighters[i].moveset=pair[i];s.fighters[i].style=styles[i];s.fighters[i].profile=profiles[i];s.fighters[i].health=profiles[i].data().health;}s
     }
     pub fn movesets(&self)->[Moveset;2] {self.fighters.map(|f| f.moveset)}
     pub fn styles(&self)->[controls::Style;2] {self.fighters.map(|f| f.style)}
     pub fn accepts(&self,input:[u8;2])->bool {self.fighters.iter().zip(input).all(|(f,b)|f.style.accepts(b))}
-    pub fn reset(&mut self) { *self = Self::with_config(self.movesets(),self.styles()); }
-    /// Canonical encoding v14 includes all combat state, independent of struct padding.
+    pub fn profiles(&self)->[Profile;2] {self.fighters.map(|f|f.profile)}
+    pub fn reset(&mut self) { *self = Self::with_profiles(self.movesets(),self.styles(),self.profiles()); }
+    /// Canonical encoding v15 includes all combat state, independent of struct padding.
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        let mut b=vec![14];
+        let mut b=vec![15];
         b.extend(self.tick.to_le_bytes()); b.extend(self.remaining.to_le_bytes());
         b.push(self.hitstop);
         b.extend(self.throw_hold.map_or([0,0,0],|h|[1,h.attacker,h.remaining]));
@@ -125,7 +132,7 @@ impl State {
             b.extend(f.moveset.ids());
             b.extend([u8::from(f.crouched),f.contact_age]);
             b.extend(f.command.canonical());
-            b.extend([f.style as u8,u8::from(f.action_shortcut),u8::from(f.buffer_shortcut)]);
+            b.extend([f.style as u8,f.profile as u8,u8::from(f.action_shortcut),u8::from(f.buffer_shortcut)]);
         }
         b
     }
@@ -187,7 +194,7 @@ impl State {
                 }
             } else if f.motion.dash_left>0 {
                 dashing[i]=true;
-                f.motion.dash_tick();
+                f.motion.dash_tick(f.profile);
             } else if f.action!=Move::None {
                 if grounded {f.motion.vx=0;}
                 // One hit-confirm-only cancel, from Light into Heavy, Low or motion strikes.
@@ -203,12 +210,12 @@ impl State {
                 if requested==Move::None && queued==Move::None && !jump &&
                     f.motion.try_dash(bits,f.previous,grounded,f.facing) {
                     dashing[i]=true;
-                    f.motion.dash_tick();
+                    f.motion.dash_tick(f.profile);
                 } else {
-                    f.motion.steer(bits,grounded);
+                    f.motion.steer(bits,grounded,f.profile);
                     if requested!=Move::None { f.start(requested,shortcut); }
                     else if queued!=Move::None { f.start(queued,queued_shortcut); }
-                    else if jump { f.vy=24; f.motion.clear_tap(); }
+                    else if jump { f.vy=f.profile.data().jump; f.motion.clear_tap(); }
                 }
             }
             let target=f.x+f.motion.vx+rise_delta;
@@ -226,9 +233,11 @@ impl State {
         }
         if self.fighters.iter().all(|f|f.y<48) {
             let (l,r)=if old[0].x<=old[1].x {(0,1)}else{(1,0)};
-            if self.fighters[r].x-self.fighters[l].x<48 {
-                let center=((self.fighters[l].x+self.fighters[r].x)/2).clamp(-976,976);
-                self.fighters[l].x=center-24; self.fighters[r].x=center+24;
+            let gap=self.fighters[l].profile.data().push_half+self.fighters[r].profile.data().push_half;
+            if self.fighters[r].x-self.fighters[l].x<gap {
+                let half=gap/2;
+                let center=((self.fighters[l].x+self.fighters[r].x)/2).clamp(-1000+half,1000-half);
+                self.fighters[l].x=center-half; self.fighters[r].x=center+half;
             }
         }
         if self.fighters[0].x!=self.fighters[1].x {
