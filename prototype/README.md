@@ -165,7 +165,7 @@ implementation does not include GGRS code.
 ## Confirmed checksums, pacing and timeout (control protocol v2)
 
 The control datagram is now 64 bytes, incompatible with v1. The input datagram
-layout is unchanged but input version is now 2. Current rules revision is 16. Clients must run the same build.
+layout is unchanged but input version is now 2. Current rules revision is 17. Clients must run the same build.
 Every 8 confirmed simulation frames, the endpoint records a diagnostic checksum
 of the state at that boundary, never the predicted state. A stop-and-wait
 exchange repeats each checkpoint until the other client reports verification;
@@ -232,7 +232,7 @@ and current attack phase, stun, result and latest received combo; no measured
 frame advantage or animation-driven per-limb hitboxes are implemented yet. H shows
 the actual current integer strike and hurt volumes. Special eligibility rules still apply.
 
-Replay format `ZFRP` v5, combat revision 15: a fixed little-endian 46-byte header
+Replay format `ZFRP` v5, combat revision 16: a fixed little-endian 46-byte header
 (including fourteen strike IDs, two control style IDs and two physical profile IDs) and two input bytes per frame, capped at 11,926 bytes. Length, magic/version,
 input masks, no frames after round end, trace and final diagnostic checksums are
 validated before replacing live state. The file contains no executable scripts,
@@ -291,8 +291,8 @@ damage received during the latest hit sequence, retained until the next hit
 sequence or reset. No general offensive meter, chip, air combos, character progression or final balance are implemented by this stage.
 
 Input bits 5 and 6 represent heavy and crouch. Bit 7 represents Special in
-Modern only, rejected in Classic by style-aware peer/replay/training checks. Canonical state serialization is v15; replay combat
-revision is 15 and transport rules revision is 16. Previous combat replays and
+Modern only, rejected in Classic by style-aware peer/replay/training checks. Canonical state serialization is v16; replay combat
+revision is 16 and transport rules revision is 17. Previous combat replays and
 previous build handshakes are rejected rather than silently misinterpreted.
 The replay header contains both loadouts, control styles and physical profiles; the UDP packet layout remains unchanged (input version 2).
 
@@ -362,7 +362,7 @@ not a motion-input parser, option-select system or finalized accessibility
 policy.
 
 Freeze, buffered move, remaining lifetime and cancel eligibility are in
-canonical state v15. The native bridge exposes input_buffer_status() with
+canonical state v16. The native bridge exposes input_buffer_status() with
 [stop, P1 move, P1 lifetime, P2 move, P2 lifetime]; the debug HUD shows
 impact stop and, when H diagnostics are enabled, queued strikes.
 
@@ -449,12 +449,12 @@ does not advance or initiate recovery. Round termination cancels further
 roll movement. There is no ground relaunch, repeated ground hit or invulnerability after
 wakeup. Overall infinite-combo safety and final balance remain unproven.
 
-The ground-hit cap and roll direction are part of canonical state v15.
+The ground-hit cap and roll direction are part of canonical state v16.
 The native bridge ground_status() returns three integers for each fighter:
 ground hit consumed, recovery roll direction, early rise available.
 The HUD shows recovery prompts and the ground-hit limit. Input bits and
-packet layouts are unchanged, but replay combat revision 15 and transport
-rules revision 16 reject old versions.
+packet layouts are unchanged, but replay combat revision 16 and transport
+rules revision 17 reject old versions.
 
 Research references: [Fighting Game Glossary: Knockdown](https://glossary.infil.net/?t=Knockdown),
 [Quick Rise](https://glossary.infil.net/?t=Quick+Rise),
@@ -502,11 +502,11 @@ introduced by the pulse. The resource does not remove previously taken
 damage; success is an escape attempt, not guaranteed safety. No claim is made
 that all possible future combo loops are eliminated.
 
-Charge and pending input are serialized in canonical state v15 along with
+Charge and pending input are serialized in canonical state v16 along with
 startup/recovery/recoil and outcomes. Native escape_status() exposes three
 integers per fighter: charge available, currently eligible, queued in hitstop.
 Godot shows charge/ready/queued/spent and escape phase. The input layout is
-unchanged; replay combat revision 15 and transport rules revision 16 reject
+unchanged; replay combat revision 16 and transport rules revision 17 reject
 previous versions. All timings, availability and risk values are provisional.
 
 Research: [Fighting Game Glossary: Burst](https://glossary.infil.net/?t=Burst),
@@ -557,12 +557,12 @@ a live round advances, never in replay, latency or direct network mode.
 Reset and latency-mode transitions preserve the selected pair. Saved replays
 restore the recorded pair and interactive takeover retains it.
 
-Canonical state v15 includes all seven stable IDs for both fighters. Replay
+Canonical state v16 includes all seven stable IDs for both fighters. Replay
 format v5 stores them at bytes 28–41 in P1-then-P2 slot order, following the
 existing magic/format/revision/count/final-hash/trace-hash prefix. Malformed
 IDs, wrong slots, changed valid IDs inconsistent with the final state checksum,
 and old versions are rejected. Control protocol layout is unchanged;
-rules revision 16 and initial-state checksum bind both agreed loadouts.
+rules revision 17 and initial-state checksum bind both agreed loadouts.
 Private peers must configure the same pair out of band before connection;
 there is no negotiation, server validation, matchmaking or ranked set lock yet.
 Replay hashes are diagnostic, not authentication.
@@ -591,7 +591,7 @@ facing lock, animation-driven geometry, multihit, or final character anatomy.
 
 Crouch pose updates on unfrozen simulation ticks, including committed low and
 sweep attacks; the explicit pose bit is frozen through hitstop and serialized
-in canonical v15. Low strikes still require a grounded target; ground strikes
+in canonical v16. Low strikes still require a grounded target; ground strikes
 still require the old and current downed state and one-hit cap. Dodge, parry,
 guard, wakeup, throw and combo-escape priorities are unchanged. Throws,
 escape pulses and body push remain separate existing center-distance rules.
@@ -605,8 +605,8 @@ The overlay shows the *current* post-resolution state, not the pre-contact
 snapshot; a trade can clear the attack volume immediately. Hurtboxes alone
 do not imply vulnerability. There is no separate eligibility/pushbox display.
 
-Replay format v5 with combat revision 15; wire layouts unchanged with
-rules revision 16; previous versions are deliberately rejected. Geometry and
+Replay format v5 with combat revision 16; wire layouts unchanged with
+rules revision 17; previous versions are deliberately rejected. Geometry and
 pose behavior remain provisional. Research: [Ikemen GO collision triggers](https://github.com/ikemen-engine/Ikemen-GO/wiki/Triggers-%28new%29)
 and [collision configuration](https://github.com/ikemen-engine/Ikemen-GO/wiki/State-controllers-%28changed%29).
 Only generic design concepts were used; no source or assets copied.
@@ -626,7 +626,7 @@ contact (hit, block, parry, dodge, ground hit) consumes the swing for this
 opponent, even if an active rectangle remains. A purely ineligible target
 (e.g. airborne against low, protected wakeup) does not consume it. Contact
 age is zero until contact, assigned from the immutable snapshot before either
-fighter's effects, serialized in canonical state v15 and cleared with a new
+fighter's effects, serialized in canonical state v16 and cleared with a new
 action or interrupted action. Hitstop freezes ages; it never duplicates damage.
 Light hit-confirm cancellation (including motion strikes) uses the actual contact age through +2, not
 the first declared active age. No true multihit attacks or damage changes.
@@ -634,8 +634,8 @@ the first declared active age. No true multihit attacks or damage changes.
 H displays actual active windows and first resolved contact age. A gray
 rectangle is an authored active volume that cannot hit again; gold does not
 guarantee eligibility. Recovery removes the rectangle. Replays use format v5
-and combat revision 15; input lengths remain unchanged, rules
-revision 16 rejects old builds. Test-only network mode "late" deliberately
+and combat revision 16; input lengths remain unchanged, rules
+revision 17 rejects old builds. Test-only network mode "late" deliberately
 exercises a second-frame Long straight hit and its spent final frame.
 
 Research: [Fighting Game Glossary: Active](https://glossary.infil.net/?t=Active)
@@ -674,11 +674,11 @@ hitstop. No pre-hit or block-confirm cancel. Command strikes have normal
 single-contact geometry, no projectile, invulnerability or auto movement
 beyond existing steering.
 
-Motion stage/remaining/facing and alternate command history are serialized in canonical state v15.
+Motion stage/remaining/facing and alternate command history are serialized in canonical state v16.
 command_status() exposes both fighters' partial history; H shows it.
 IDs 10/11 are the default equipped forward/back special strikes; IDs 12/13 are compatible alternatives.
-Replay format v5 header includes both control styles and physical profiles, combat revision 15 and transport
-rules revision 16 reject incompatible builds; raw input trace reconstructs
+Replay format v5 header includes both control styles and physical profiles, combat revision 16 and transport
+rules revision 17 reject incompatible builds; raw input trace reconstructs
 motion progress and commands. The manual "commands" two-client test
 explicitly executes one move per fighter, comparing both to the offline
 reference. Dynamic catalog expansion, accessibility tuning and final balance remain future work.
@@ -718,14 +718,14 @@ and provenance. Reset, latency changes, playback and takeover preserve
 configuration. A dummy clip containing Special is rejected when looping
 under Classic. Direct and simulated modes reject changing style.
 
-Canonical v15 binds both styles and active/buffered provenance. ZFRP v5
+Canonical v16 binds both styles and active/buffered provenance. ZFRP v5
 stores style IDs at bytes 42–43 (0 Classic, 1 Modern), with fourteen
 loadout IDs preceding them and two physical profile IDs following them. Invalid IDs and style-incompatible inputs are
 rejected; hashes diagnose tampering rather than authenticate it. UDP
 input packet version 2 accepts all raw byte values at framing level,
 with per-sender style validation at endpoint preflight (including future
 inputs) and peer advance/receive. Control packet layout unchanged,
-rules revision 16 and initial-state checksum reject mismatched styles
+rules revision 17 and initial-state checksum reject mismatched styles
 and older builds. No network mode switch or secure ranked negotiation.
 
 Research: [official control-type guide](https://game.capcom.com/manual/SF6/en/ps5/page/2/3)
@@ -764,9 +764,9 @@ shortcut behavior is unchanged. For example, Drive palm deals 82 and
 Turning heel 125 base damage when performed via either manual path.
 The bridge alternate_command_status() exposes DP candidate, charge progress
 and threshold per fighter; H shows this alongside motion stage and timing.
-The temporary lab control legend lists both paths. Canonical encoding v15
+The temporary lab control legend lists both paths. Canonical encoding v16
 includes every partial-history field (seven bytes per fighter). ZFRP v5
-combat revision 15 and transport rules revision 16 reject older builds;
+combat revision 16 and transport rules revision 17 reject older builds;
 The replay header now has 46 bytes including two physical profile IDs; network packet lengths remain unchanged.
 The manual two-client "alternates" scenario exercises DP Drive palm and
 charged Turning heel in independent processes.
@@ -810,9 +810,9 @@ configure_profiles(ids), profile_name(id), profile_info(id) provide validated
 selection and fixed profile data. Selection is locked after round start, in
 replay, dummy recording/loop and network modes. Reset, latency changes,
 loadout/style edits, saved replay, seek and takeover preserve the profile pair.
-Canonical encoding v15 contains each profile ID; replay format v5/combat
-revision 15 adds IDs at bytes 44–45, header 46 bytes, capped at 11,926 bytes.
-Transport revision 16 binds profile IDs via initial checksum; packet formats
+Canonical encoding v16 contains each profile ID; replay format v5/combat
+revision 16 includes IDs at bytes 44–45, header 46 bytes, capped at 11,926 bytes.
+Transport revision 17 binds profile IDs via initial checksum; packet formats
 unchanged. Previous replays/builds are rejected. The independent two-client
 "profiles" trace validates different initial life, movement, pushboxes and
 real damage. No external code/assets copied; public [Ikemen GO character
@@ -844,9 +844,8 @@ visual animation timestamps influence match state.
 **Z** toggles the default 3D view and retained 2D lab without resetting the
 match, including direct loopback mode; **H** shows debug volumes (camera
 projection in 3D). `--view=2d` starts the original view and disables the
-3D viewport's render updates. This is a presentation-only milestone:
-canonical v15, replay v5/combat revision 15, and transport rules revision 16
-are unchanged. Existing compatible replays reconstruct the same poses when
+3D viewport's render updates. The initial 3D arena was presentation-only. The current impact markers are
+canonical v16, replay v5/combat revision 16, and transport rules revision 17. Existing compatible replays reconstruct the same poses when
 seeking; current poses are sampled rather than interpolated across corrections.
 
 Headless smoke verifies viewport/camera setup, full-stage and high-jump
@@ -861,3 +860,42 @@ References: [Godot SubViewport](https://docs.godotengine.org/en/stable/classes/c
 [Viewport](https://docs.godotengine.org/en/stable/classes/class_viewport.html),
 and [Godot demonstration projects](https://github.com/godotengine/godot-demo-projects).
 No external code/assets copied.
+
+
+## Rollback-owned combat effects (experimental)
+
+Four fixed impact lanes belong to the authoritative simulation snapshot:
+two per-attacker strike contacts and two per-fighter throw/pulse outcomes.
+Each marker stores kind, event tick, world X/Y and facing (14 canonical
+bytes per lane; 56 bytes total). Strike anchors are the center of the first
+intersecting authoritative hurt rectangle and strike rectangle, including
+closed-edge contact; trade records both impacts even when actions are cleared.
+Throw and pulse results use the pre-separation midpoint (escape whiff uses
+caster center). A pending grab is replaced by its hit/break result.
+Markers expire after 14 session ticks, including hitstop; they are sampled,
+not emitted from client event callbacks. A new marker replaces that lane's
+previous marker. As round time stops, the terminal sample remains fixed
+until reset or seek; no independent wall-clock fade. No combat rule reads
+the marker state. Canonical encoding v16, replay format v5/combat revision 16,
+rules revision 17; unchanged 46-byte replay header and packet layouts. Old
+combat revision is intentionally rejected.
+
+Godot `combat_fx.gd` preallocates four rings and 32 radial spark meshes
+and two three-streak motion trails. Colors distinguish hit/ground-hit,
+block, parry, dodge, throw pending/hit/break and escape outcomes. Motion
+streaks sample current dash or active special phase without history.
+The 2D view draws corresponding contact rings/rays. All transforms,
+visibility and alpha derive from current authoritative sample; no free-running
+particle simulations, tweens, timers or random state. Marker lifespan
+counts simulation session ticks, so the ring expands/fades during impact stop
+while fighter motion is frozen. No flash/camera shake or audio. **Y** toggles
+the effect layer in either view, even direct mode; `--fx=off` starts disabled.
+The toggle never changes a checksum.
+
+Tests cover exact contact anchors and expiry, guard/parry/dodge/trade,
+grab hit/break, escape and rollback correction removing a predicted hit,
+replay seek restoring the correct effect, pool state, dash trail and checksum
+invariance. Public [Godot StandardMaterial3D](https://docs.godotengine.org/en/stable/tutorials/3d/standard_material_3d.html)
+documentation informed this original mesh/material implementation.
+No third-party source or assets copied. Visual style is provisional;
+real-display rendering and GPU performance still need validation.
