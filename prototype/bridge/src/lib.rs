@@ -151,6 +151,19 @@ impl CombatBridge {
         PackedInt32Array::from(data.as_slice())
     }
 
+    // Per fighter: ground hit consumed, recovery roll direction, early rise available.
+    #[func]
+    fn ground_status(&self) -> PackedInt32Array {
+        let state=self.mode.state();
+        let mut data=[0i32;6];
+        for (i,f) in state.fighters.iter().enumerate() {
+            let ready=f.stun==zero_frame_core::combat::Stun::Knockdown && f.stun_left>0 &&
+                f.stun_left<=zero_frame_core::combat::KNOCKDOWN_TICKS-zero_frame_core::combat::MIN_DOWN_TICKS;
+            data[i*3..i*3+3].copy_from_slice(&[i32::from(f.ground_hit),i32::from(f.rise_dir),i32::from(ready)]);
+        }
+        PackedInt32Array::from(data.as_slice())
+    }
+
     // Pending throw attacker (zero-based) and remaining break ticks.
     #[func]
     fn throw_status(&self) -> PackedInt32Array {
