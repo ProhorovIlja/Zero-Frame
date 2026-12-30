@@ -53,7 +53,7 @@ func _initialize() -> void:
 	if ok: print("COLLISION_GEOMETRY_SMOKE=PASS")
 	# Long straight misses on first active tick, hits on second after P2 walks in.
 	var late: Object = ClassDB.instantiate("CombatBridge")
-	ok = check(late.configure_loadouts(PackedInt32Array([1,2,4,6,8,0,2,4,6,8])),"late strike loadout") and ok
+	ok = check(late.configure_loadouts(PackedInt32Array([1,2,4,6,8,10,11,0,2,4,6,8,10,11])),"late strike loadout") and ok
 	for i in range(6): late.step(0,1)
 	late.step(4,0)
 	for i in range(4): late.step(0,0)
@@ -87,7 +87,7 @@ func _initialize() -> void:
 	cmd.step(0,6)
 	ok = check(cmd.active_move_id(1) == 11 and cmd.strike_name(11) == "Return kick","mirrored back motion strike") and ok
 	for i in range(7): cmd.step(0,0)
-	ok = check(cmd.snapshot()[4] == 910 and cmd.next_strike_id(10) == -1,"back command damage and non-slot catalog") and ok
+	ok = check(cmd.snapshot()[4] == 910 and cmd.next_strike_id(10) == 12,"back command damage and special slot catalog") and ok
 	var cmd_trace: PackedByteArray = cmd.replay_bytes()
 	var cmd_playback: Object = ClassDB.instantiate("CombatBridge")
 	ok = check(cmd_playback.load_replay(cmd_trace) and cmd_playback.seek_replay(22) and cmd_playback.checksum() == cmd.checksum(),"command replay checksum") and ok
@@ -116,6 +116,27 @@ func _initialize() -> void:
 	for i in range(8): modern.step(0,0)
 	ok = check(modern.snapshot()[9] == 895,"modern manual input full damage") and ok
 	if ok: print("MODERN_CONTROL_SMOKE=PASS")
+	var specials: Object = ClassDB.instantiate("CombatBridge")
+	var special_pair := PackedInt32Array([0,2,4,6,8,12,13,0,2,4,6,8,10,11])
+	ok = check(specials.strike_info(12) == PackedInt32Array([5,7,8,25,82,112,12,7,0]) and specials.strike_info(13) == PackedInt32Array([6,11,13,34,125,155,15,9,1]) and specials.strike_info(255).is_empty(),"catalog preview exact stats") and ok
+	ok = check(specials.configure_loadouts(special_pair) and specials.configure_styles(PackedInt32Array([1,0])),"select both special variants") and ok
+	for i in range(12): specials.step(2,1)
+	specials.step(128,0)
+	ok = check(specials.active_move_id(0) == 12 and specials.strike_name(12) == "Drive palm" and specials.strike_window().slice(0,2) == PackedInt32Array([7,8]),"modern uses equipped forward variant") and ok
+	for i in range(6): specials.step(0,0)
+	ok = check(specials.snapshot()[9] == 935,"selected shortcut damage") and ok
+	specials.reset()
+	for i in range(12): specials.step(2,1)
+	specials.step(64,0)
+	specials.step(65,0)
+	specials.step(5,0)
+	ok = check(specials.active_move_id(0) == 13 and specials.execution_status()[0] == 0,"manual uses equipped back variant") and ok
+	for i in range(10): specials.step(0,0)
+	ok = check(specials.snapshot()[9] == 875 and specials.strike_window()[2] == 11,"selected manual timing and damage") and ok
+	var special_trace: PackedByteArray = specials.replay_bytes()
+	var special_restored: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(special_restored.load_replay(special_trace) and special_restored.loadouts() == special_pair and special_restored.seek_replay(25) and special_restored.checksum() == specials.checksum(),"special selection replay roundtrip") and ok
+	if ok: print("CUSTOM_SPECIAL_SMOKE=PASS")
 	# Verify extended input, defense, frame data and hit-confirmed combo.
 	c.reset()
 	for i in range(12): c.step(2,1)
@@ -291,8 +312,8 @@ func _initialize() -> void:
 	ok = check(not c.step(-1,0) and c.rollback_stats()[1] == 0, "invalid input rejection") and ok
 	# Custom strike compatibility, replay identity and mode transition.
 	var custom: Object = ClassDB.instantiate("CombatBridge")
-	var pair := PackedInt32Array([1,3,5,7,9,0,2,4,6,8])
-	ok = check(not custom.configure_loadouts(PackedInt32Array([2,2,4,6,8,0,2,4,6,8])),"incompatible slot rejected") and ok
+	var pair := PackedInt32Array([1,3,5,7,9,10,11,0,2,4,6,8,10,11])
+	ok = check(not custom.configure_loadouts(PackedInt32Array([2,2,4,6,8,10,11,0,2,4,6,8,10,11])),"incompatible slot rejected") and ok
 	ok = check(custom.configure_loadouts(pair) and custom.loadouts() == pair,"custom pair selected") and ok
 	for i in range(12): custom.step(2,1)
 	custom.step(4,0)
@@ -317,7 +338,7 @@ func _initialize() -> void:
 		training.step(4 if i % 17 == 0 else 2,1)
 	var original: String = training.checksum()
 	var replay: PackedByteArray = training.replay_bytes()
-	ok = check(replay.size() == 280 and training.replay_current(), "recorded replay") and ok
+	ok = check(replay.size() == 284 and training.replay_current(), "recorded replay") and ok
 	for i in range(120): training.step(8,16)
 	ok = check(training.checksum() == original and training.training_stats()[1] == 120, "complete replay") and ok
 	ok = check(training.seek_replay(40) and training.takeover_replay(0), "replay takeover") and ok
@@ -374,6 +395,11 @@ func _initialize() -> void:
 	event.physical_keycode = KEY_F10
 	scene._unhandled_key_input(event)
 	ok = check(scene.core.loadouts()[1] == 3 and scene.snapshot[0] == 0 and scene.paused,"scene custom new-round shortcut") and ok
+	event.physical_keycode = KEY_F12
+	for i in range(4): scene._unhandled_key_input(event)
+	event.physical_keycode = KEY_F10
+	scene._unhandled_key_input(event)
+	ok = check(scene.core.loadouts()[5] == 12 and scene.snapshot[0] == 0 and scene.paused,"scene special slot selection") and ok
 	event.physical_keycode = KEY_F1
 	scene._unhandled_key_input(event)
 	ok = check(scene.core.control_styles() == PackedInt32Array([1,0]) and scene.snapshot[0] == 0 and scene.paused and scene.core.loadouts()[1] == 3,"scene style shortcut preserves moveset") and ok
