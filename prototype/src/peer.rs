@@ -53,6 +53,14 @@ impl Peer {
         }
         Ok(())
     }
+    /// Validate a retained input before a transport commits a received batch.
+    pub fn validate_remote(&self, frame: u64, remote: u8) -> Result<(), Error> {
+        if remote & !MASK != 0 { return Err(Error::InvalidInput); }
+        if frame >= self.frame() { return Err(Error::Future); }
+        let entry = self.history.iter().find(|e| e.frame == frame).ok_or(Error::Expired)?;
+        if entry.remote.is_some_and(|old| old != remote) { return Err(Error::Conflict); }
+        Ok(())
+    }
     /// Accept an authoritative remote input for a previously simulated frame.
     /// Identical duplicates are harmless while retained; conflicts are rejected.
     pub fn receive(&mut self, frame: u64, remote: u8) -> Result<(), Error> {
