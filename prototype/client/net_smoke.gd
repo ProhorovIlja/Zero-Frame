@@ -21,9 +21,17 @@ func _initialize() -> void:
 	for i in range(TARGET):
 		var bits := input_pair(i)
 		reference.step(bits[0],bits[1])
+		if (i == 15 and reference.input_buffer_status()[0] != 3) or (i == 16 and reference.input_buffer_status()[1] != 2) or (i == 25 and reference.snapshot()[9] != 801):
+			push_error("Reference trace did not exercise hitstop and buffered combo")
+			quit(7)
+			return
 	physics_frame.connect(tick)
 
 func input_pair(frame: int) -> Array[int]:
+	if frame < 12: return [2,1]
+	if frame == 12: return [4,0]
+	if frame == 16: return [32,0]
+	if frame < 50: return [0,0]
 	return [48 if frame % 41 == 0 else (68 if frame % 19 == 0 else 2), 24 if frame % 29 == 0 else (20 if frame % 37 == 0 else (80 if frame % 7 == 0 else 1))]
 
 func tick() -> void:
