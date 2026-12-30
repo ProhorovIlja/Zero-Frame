@@ -70,6 +70,28 @@ func _initialize() -> void:
 	late.step(32,0)
 	ok = check(late.active_move_id(0) == 2 and late.strike_window()[2] == 0,"late-hit cancel uses contact age") and ok
 	if ok: print("MULTI_ACTIVE_SMOKE=PASS")
+	var cmd: Object = ClassDB.instantiate("CombatBridge")
+	for i in range(12): cmd.step(2,1)
+	cmd.step(64,0)
+	ok = check(cmd.command_status().slice(0,3) == PackedInt32Array([1,14,1]),"motion down stage") and ok
+	cmd.step(66,0)
+	ok = check(cmd.command_status()[0] == 2,"motion diagonal stage") and ok
+	cmd.step(34,0)
+	ok = check(cmd.active_move_id(0) == 10 and cmd.strike_name(10) == "Arc drive" and cmd.command_status()[0] == 0,"forward motion strike") and ok
+	for i in range(8): cmd.step(0,0)
+	ok = check(cmd.snapshot()[9] == 895 and cmd.strike_window()[2] == 9,"command hit and actual active age") and ok
+	cmd.reset()
+	for i in range(12): cmd.step(2,1)
+	cmd.step(0,64)
+	cmd.step(0,66)
+	cmd.step(0,6)
+	ok = check(cmd.active_move_id(1) == 11 and cmd.strike_name(11) == "Return kick","mirrored back motion strike") and ok
+	for i in range(7): cmd.step(0,0)
+	ok = check(cmd.snapshot()[4] == 910 and cmd.next_strike_id(10) == -1,"back command damage and non-slot catalog") and ok
+	var cmd_trace: PackedByteArray = cmd.replay_bytes()
+	var cmd_playback: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(cmd_playback.load_replay(cmd_trace) and cmd_playback.seek_replay(22) and cmd_playback.checksum() == cmd.checksum(),"command replay checksum") and ok
+	if ok: print("MOTION_COMMAND_SMOKE=PASS")
 	# Verify extended input, defense, frame data and hit-confirmed combo.
 	c.reset()
 	for i in range(12): c.step(2,1)
