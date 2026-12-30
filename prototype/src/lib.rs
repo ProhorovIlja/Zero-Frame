@@ -3,6 +3,7 @@ pub mod combat;
 pub mod movement;
 pub mod moveset;
 pub mod geometry;
+pub mod commands;
 use moveset::Moveset;
 use movement::Motion;
 use combat::{Move, Stun, ResultKind, Level};
@@ -30,15 +31,20 @@ pub struct Fighter {
     pub crouched: bool,
     // Age of first resolved contact; zero means this strike can still connect.
     pub contact_age:u8,
+    pub command:commands::Command,
 }
 impl Fighter {
     pub fn move_data(&self)->Option<combat::MoveData> {self.moveset.data(self.action)}
     pub fn move_total(&self)->u8 {self.move_data().map_or_else(||self.action.total(),|d|d.total)}
     pub fn phase(&self)->u8 {combat::phase_with_data(self.action,self.age,self.stun,self.stun_left,self.move_data())}
     fn start(&mut self, action:Move) {
-        self.clear_buffer(); self.motion.clear_tap(); self.action=action; self.age=1; self.contact_age=0; self.result=ResultKind::None;
+        self.clear_buffer(); self.motion.clear_tap(); self.command.clear(); self.action=action; self.age=1; self.contact_age=0; self.result=ResultKind::None;
     }
     fn clear_buffer(&mut self) { self.buffered=Move::None; self.buffer_left=0; self.buffer_cancel=false; }
+    fn requested(&mut self,bits:u8)->Move {
+        self.command.sample(bits,self.previous,self.y==0,self.facing)
+            .unwrap_or_else(||combat::requested(bits,self.previous,self.y==0))
+    }
     fn capture(&mut self, requested:Move, bits:u8, during_stop:bool) {
         if bits&GUARD!=0 { self.clear_buffer(); }
         if requested.data().is_some() {
@@ -67,7 +73,7 @@ impl Fighter {
         self.rise_dir=dir;
     }
     fn apply_stun(&mut self, kind:Stun, duration:u8) {
-        self.clear_action(); self.clear_buffer(); self.motion.interrupt(); self.stun=kind; self.stun_left=duration;
+        self.clear_action(); self.clear_buffer(); self.motion.interrupt(); self.command.clear(); self.stun=kind; self.stun_left=duration;
         self.ground_hit=false; self.rise_dir=0; self.escape_queued=false;
     }
 }
@@ -78,7 +84,7 @@ pub struct State { pub tick:u32,pub remaining:u32,pub fighters:[Fighter;2],pub t
 impl Default for State {
     fn default() -> Self {
         let f = Fighter { x:-100,y:0,vy:0,health:1000,age:0,facing:1,previous:0,
-            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0,buffered:Move::None,buffer_left:0,buffer_cancel:false,motion:Motion::default(),ground_hit:false,rise_dir:0,escape_available:true,escape_queued:false,moveset:Moveset::default(),crouched:false,contact_age:0 };
+            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0,buffered:Move::None,buffer_left:0,buffer_cancel:false,motion:Motion::default(),ground_hit:false,rise_dir:0,escape_available:true,escape_queued:false,moveset:Moveset::default(),crouched:false,contact_age:0,command:commands::Command::default() };
         Self { tick:0,remaining:ROUND_TICKS,fighters:[f,Fighter { x:100,facing:-1,..f }],throw_hold:None,hitstop:0 }
     }
 }
@@ -88,9 +94,9 @@ impl State {
     }
     pub fn movesets(&self)->[Moveset;2] {self.fighters.map(|f| f.moveset)}
     pub fn reset(&mut self) { *self = Self::with_movesets(self.movesets()); }
-    /// Canonical encoding v10 includes all combat state, independent of struct padding.
+    /// Canonical encoding v11 includes all combat state, independent of struct padding.
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        let mut b=vec![10];
+        let mut b=vec![11];
         b.extend(self.tick.to_le_bytes()); b.extend(self.remaining.to_le_bytes());
         b.push(self.hitstop);
         b.extend(self.throw_hold.map_or([0,0,0],|h|[1,h.attacker,h.remaining]));
@@ -104,6 +110,7 @@ impl State {
             b.extend([u8::from(f.ground_hit),f.rise_dir as u8,u8::from(f.escape_available),u8::from(f.escape_queued)]);
             b.extend(f.moveset.ids());
             b.extend([u8::from(f.crouched),f.contact_age]);
+            b.extend(f.command.canonical());
         }
         b
     }
@@ -116,7 +123,7 @@ impl State {
         let input=input.map(|b|b&INPUT_MASK);
         if self.hitstop>0 {
             for (f,bits) in self.fighters.iter_mut().zip(input) {
-                let requested=combat::requested(bits,f.previous,f.y==0);
+                let requested=f.requested(bits);
                 f.capture(requested,bits,true);
                 if f.escape_ready() && combat::escape_edge(bits,f.previous) {f.escape_queued=true;}
                 f.previous=bits;
@@ -135,7 +142,7 @@ impl State {
         let mut pulsing=[false;2];
         for (i,(f,bits)) in self.fighters.iter_mut().zip(input).enumerate() {
             let grounded=f.y==0;
-            let requested=combat::requested(bits,f.previous,grounded);
+            let requested=f.requested(bits);
             // Preserve a fresh strike edge, even if this tick is locked.
             f.capture(requested,bits,false);
             let queued=if f.buffer_left>0 && (f.y==0 || f.buffered==Move::Light) {f.buffered}else{Move::None};
@@ -167,10 +174,10 @@ impl State {
                 f.motion.dash_tick();
             } else if f.action!=Move::None {
                 if grounded {f.motion.vx=0;}
-                // One hit-confirm-only cancel, from Light into Heavy or Low.
+                // One hit-confirm-only cancel, from Light into Heavy, Low or motion strikes.
                 let can_confirm=f.contact_age!=0 && (f.contact_age..=f.contact_age.saturating_add(2)).contains(&f.age);
                 if f.action==Move::Light && f.result==ResultKind::Hit && can_confirm &&
-                    matches!(queued,Move::Heavy | Move::Low) && (requested==queued || f.buffer_cancel) {
+                    matches!(queued,Move::Heavy | Move::Low | Move::ArcDrive | Move::ReturnKick) && (requested==queued || f.buffer_cancel) {
                     f.start(queued);
                 } else { f.age+=1; }
             } else {
@@ -196,6 +203,7 @@ impl State {
             if !grounded && f.y==0 {f.motion.landed();}
             f.crouched=f.y==0 && (matches!(f.action,Move::Low|Move::Sweep) ||
                 (f.action==Move::None && !dashing[i] && bits&CROUCH!=0));
+            if f.y>0 {f.command.clear();}
             f.motion.age_tap();
             f.previous=bits;
             f.age_buffer();
@@ -211,6 +219,7 @@ impl State {
             self.fighters[0].facing=if self.fighters[0].x<self.fighters[1].x {1}else{-1};
             self.fighters[1].facing=-self.fighters[0].facing;
         }
+        for f in &mut self.fighters {f.command.sync_facing(f.facing);}
         // Resolve contacts against the same immutable post-movement snapshot.
         // A simultaneous trade cannot be suppressed by player iteration order.
         let current=self.fighters;
@@ -385,7 +394,7 @@ impl State {
         self.tick+=1; self.remaining-=1;
         if self.remaining==0 || self.fighters.iter().any(|f| f.health==0) {
             self.hitstop=0;
-            for f in &mut self.fighters { f.clear_buffer(); f.motion.interrupt(); f.rise_dir=0; f.escape_queued=false; }
+            for f in &mut self.fighters { f.clear_buffer(); f.motion.interrupt(); f.command.clear(); f.rise_dir=0; f.escape_queued=false; }
         }
         if self.remaining==0 && self.throw_hold.take().is_some() {
             // Unresolved grabs do not deal damage after the match timer expires.
