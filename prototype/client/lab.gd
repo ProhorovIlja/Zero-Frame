@@ -170,6 +170,7 @@ func _draw() -> void:
 	var motion: PackedInt32Array = core.movement_data()
 	var ground: PackedInt32Array = core.ground_status()
 	var escape: PackedInt32Array = core.escape_status()
+	var crouch: PackedInt32Array = core.crouch_status()
 	for i in range(2):
 		var base := 2 + i * 5
 		var hp := snapshot[base+2]
@@ -201,7 +202,7 @@ func _draw() -> void:
 			draw_string(font,Vector2(barx,230),rise_hint,0,-1,15,COL[i])
 		elif ground[gb+1] != 0:
 			draw_string(font,Vector2(barx,230),"Recovery roll",0,-1,15,COL[i])
-		var crouched := (frames[i*2] & 64) != 0 and snapshot[base+1] == 0
+		var crouched := crouch[i] != 0
 		var body_height := 54.0 if crouched or frames[i*2+1] == 9 else 80.0
 		if frames[i*2+1] == 8:
 			draw_rect(Rect2(pos-Vector2(38,20),Vector2(76,20)),COL[i])
@@ -213,14 +214,17 @@ func _draw() -> void:
 				draw_arc(pos-Vector2(0,45),38,0,TAU,32,COL[i],2)
 			if frames[i*2+1] == 12:
 				draw_arc(pos-Vector2(0,45),45,0,TAU,32,COL[i],3)
-		if show_ranges:
-			# The real prototype uses center distance, not per-limb hitboxes.
-			draw_rect(Rect2(pos-Vector2(13.2,8),Vector2(26.4,16)),COL[i],false,1)
-			if frames[i*2+1] == 2 and frames[fb+5] > 0:
-				var reach := frames[fb+5]*0.55
-				draw_rect(Rect2(pos-Vector2(reach,40.8),Vector2(reach*2.0,81.6)),Color(1,0.8,0.25,0.55),false,2)
-			elif frames[fb] == 4 and frames[i*2+1] == 2:
-				draw_arc(pos-Vector2(0,45),35,0,TAU,32,Color("#61d9cb"),2)
+	if show_ranges:
+		# Current authoritative volumes; Y is up in Rust and down in Godot.
+		var boxes: PackedInt32Array = core.collision_boxes()
+		for j in range(0, boxes.size(), 6):
+			var is_strike := boxes[j+1] == 1
+			var box_color := Color("#ffd15c") if is_strike else Color("#78d8c6")
+			var rect := Rect2(640+boxes[j+2]*0.55,560-boxes[j+5]*0.85,
+				(boxes[j+4]-boxes[j+2])*0.55,(boxes[j+5]-boxes[j+3])*0.85)
+			draw_rect(rect,Color(box_color,0.12))
+			draw_rect(rect,box_color,false,2.0 if is_strike else 1.0)
+		draw_string(font,Vector2(64,254),"Hurtbox (teal) / Active strike (gold) • current pose",0,-1,15,Color("#aabdc8"))
 	draw_string(font,Vector2(610,110),str(ceili(snapshot[1]/60.0)),0,-1,34,Color.WHITE)
 	if buffer[0] > 0:
 		draw_string(font,Vector2(549,240),"IMPACT STOP %d" % buffer[0],0,-1,20,Color.WHITE)
@@ -248,7 +252,7 @@ func _draw() -> void:
 			replay_status = "%s %d/%d" % ["REPLAY" if info[0] == 1 else "TAKEOVER P%d" % (info[3]+1),info[1],info[2]]
 		var dummy: String = ["idle","record","loop"][info[5]]
 		mode_text = "%s | dummy %s %d/%d | T: latency" % [replay_status,dummy,info[7],info[6]]
-		draw_string(font,Vector2(64,704),"F2 record dummy  F3 loop  F5 save  F6 replay  F7/F8 take over  F9 load  ,/. seek  N step  H ranges",0,-1,15,Color("#aabdc8"))
+		draw_string(font,Vector2(64,704),"F2 record dummy  F3 loop  F5 save  F6 replay  F7/F8 take over  F9 load  ,/. seek  N step  H collision boxes",0,-1,15,Color("#aabdc8"))
 		draw_string(font,Vector2(64,174),notice,0,-1,16,Color("#c6d9e3"))
 	draw_string(font,Vector2(64,150),mode_text,0,-1,17,Color("#aabdc8"))
 	if paused or snapshot[1] == 0 or snapshot[4] == 0 or snapshot[9] == 0:
