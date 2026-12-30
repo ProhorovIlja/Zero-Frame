@@ -51,6 +51,7 @@ run_pair("late")
 run_pair("commands")
 run_pair("modern")
 run_pair("specials")
+run_pair("alternates")
 
 # Real wall-clock timeout check; hold the silent remote socket open throughout.
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as silent, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as local:
