@@ -1,10 +1,9 @@
-//! Experimental v1 input datagram. Framing only, not a secure/reliable transport.
+//! Experimental v2 input datagram. Framing only, not a secure/reliable transport.
 const MAGIC: &[u8; 4] = b"ZFRM";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 const HEADER: usize = 32;
 pub const MAX_INPUTS: usize = 32;
 pub const MAX_DATAGRAM: usize = HEADER + MAX_INPUTS;
-const INPUT_MASK: u8 = crate::INPUT_MASK;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Packet {
@@ -17,13 +16,12 @@ pub struct Packet {
     pub inputs: Vec<u8>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Error { Length, Magic, Version, Sender, Session, Reserved, Input, FrameOverflow }
+pub enum Error { Length, Magic, Version, Sender, Session, Reserved, FrameOverflow }
 impl Packet {
     fn validate(&self) -> Result<(),Error> {
         if self.session == 0 { return Err(Error::Session); }
         if self.sender > 1 { return Err(Error::Sender); }
         if self.inputs.is_empty() || self.inputs.len() > MAX_INPUTS { return Err(Error::Length); }
-        if self.inputs.iter().any(|&v| v & !INPUT_MASK != 0) { return Err(Error::Input); }
         // Exclusive end must be representable.
         self.first_frame.checked_add(self.inputs.len() as u64).ok_or(Error::FrameOverflow)?;
         Ok(())
@@ -64,11 +62,11 @@ impl Packet {
 mod tests {
     use super::*;
     use crate::{peer::Peer,State,ATTACK,LEFT,RIGHT,GUARD};
-    fn example() -> Packet { Packet { session:42,sender:1,first_frame:5,confirmed_before:3,inputs:vec![0,LEFT,ATTACK] } }
+    fn example() -> Packet { Packet { session:42,sender:1,first_frame:5,confirmed_before:3,inputs:vec![0,LEFT,crate::SPECIAL|ATTACK] } }
     #[test]
     fn exact_framing_and_roundtrip() {
         let p=example(); let bytes=p.encode().unwrap();
-        assert_eq!(&bytes[..8],b"ZFRM\x01\x01\x03\x00");
+        assert_eq!(&bytes[..8],b"ZFRM\x02\x01\x03\x00");
         assert_eq!(&bytes[8..16],&42u64.to_le_bytes());
         assert_eq!(Packet::decode(&bytes,42,1),Ok(p));
         for n in 0..bytes.len() { assert!(Packet::decode(&bytes[..n],42,1).is_err()); }
@@ -80,7 +78,7 @@ mod tests {
         let bytes=example().encode().unwrap();
         assert_eq!(Packet::decode(&bytes,43,1),Err(Error::Session));
         assert_eq!(Packet::decode(&bytes,42,0),Err(Error::Sender));
-        for (index,value,error) in [(0,0,Error::Magic),(4,2,Error::Version),(5,2,Error::Sender),(6,33,Error::Length),(7,1,Error::Reserved),(32,255,Error::Input)] {
+        for (index,value,error) in [(0,0,Error::Magic),(4,1,Error::Version),(5,2,Error::Sender),(6,33,Error::Length),(7,1,Error::Reserved)] {
             let mut mutated=bytes.clone(); mutated[index]=value;
             assert_eq!(Packet::decode(&mutated,42,1),Err(error));
         }
