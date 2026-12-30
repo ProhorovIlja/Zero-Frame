@@ -443,6 +443,48 @@ func _initialize() -> void:
 	event.physical_keycode = KEY_H
 	scene._unhandled_key_input(event)
 	ok = check(scene.show_ranges,"collision overlay shortcut") and ok
+	# 3D presentation never advances the core. Verify the actual scene's
+	# viewport, camera, profile scaling, pose and replay restoration.
+	scene.core.reset()
+	var arena: Node = scene.arena
+	ok = check(scene.view_3d and arena.viewport.size == Vector2i(1280,720) and arena.camera.current and arena.rigs.size() == 2,"3D viewport and articulated rigs") and ok
+	arena.sync(scene.core)
+	var checksum: String = scene.core.checksum()
+	var before_arm: Transform3D = arena.joints[0].arms[1].transform
+	ok = check(arena.rigs[0].position.is_equal_approx(Vector3(-1,0,0)) and arena.rigs[1].position.is_equal_approx(Vector3(1,0,0)) and is_equal_approx(arena.rigs[0].scale.x,0.9) and is_equal_approx(arena.rigs[1].scale.x,1.1),"3D initial positions and profiles") and ok
+	ok = check(arena.project(100,0).x > arena.project(-100,0).x and arena.project(0,100).y < arena.project(0,0).y,"3D projected combat coordinates") and ok
+	arena.sync(scene.core)
+	ok = check(scene.core.checksum() == checksum and arena.joints[0].arms[1].transform == before_arm,"3D sync read only and repeatable") and ok
+	for i in range(12): scene.core.step(2,1)
+	scene.core.step(4,0)
+	arena.sync(scene.core)
+	var attack_arm: Transform3D = arena.joints[0].arms[1].transform
+	var attack_root: Transform3D = arena.rigs[0].transform
+	ok = check(not attack_arm.is_equal_approx(before_arm) and arena.last_tick == 13,"3D authoritative strike pose") and ok
+	ok = check(scene.core.replay_current() and scene.core.seek_replay(12),"3D replay prefix") and ok
+	arena.sync(scene.core)
+	ok = check(scene.core.seek_replay(13),"3D replay strike seek") and ok
+	arena.sync(scene.core)
+	ok = check(arena.joints[0].arms[1].transform.is_equal_approx(attack_arm) and arena.rigs[0].transform.is_equal_approx(attack_root),"3D pose reproducible after seek") and ok
+	scene.core.reset()
+	scene.core.step(8,0)
+	arena.sync(scene.core)
+	ok = check(arena.rigs[0].position.y > 0 and is_equal_approx(arena.rigs[0].position.y,scene.core.snapshot()[3]*0.015),"3D air movement") and ok
+	# Camera remains inside the playable display when actors span the stage
+	# or jump at close range. Projection is used by the hitbox overlay.
+	arena.update_camera(-10,10,4.0)
+	ok = check(arena.project(-1000,0).x >= 0 and arena.project(1000,0).x <= 1280,"3D full-stage horizontal framing") and ok
+	arena.update_camera(-0.2,0.2,4.0)
+	ok = check(arena.project(0,4.0/0.015).y > 160 and arena.project(0,0).y < 564,"3D vertical framing below HUD") and ok
+	event.physical_keycode = KEY_Z
+	var view_checksum: String = scene.core.checksum()
+	scene._unhandled_key_input(event)
+	ok = check(not scene.view_3d and arena.viewport.render_target_update_mode == SubViewport.UPDATE_DISABLED and scene.core.checksum() == view_checksum,"2D view toggle independent from core") and ok
+	scene._unhandled_key_input(event)
+	ok = check(scene.view_3d and arena.viewport.render_target_update_mode == SubViewport.UPDATE_ALWAYS and scene.core.checksum() == view_checksum,"3D view toggle independent from core") and ok
+	scene.snapshot = scene.core.snapshot()
+	scene.queue_redraw()
+	if ok: print("ARENA_3D_SMOKE=PASS")
 	await process_frame
 	await process_frame
 	scene.queue_free()
