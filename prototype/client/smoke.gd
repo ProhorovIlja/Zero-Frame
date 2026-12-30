@@ -92,6 +92,25 @@ func _initialize() -> void:
 	var cmd_playback: Object = ClassDB.instantiate("CombatBridge")
 	ok = check(cmd_playback.load_replay(cmd_trace) and cmd_playback.seek_replay(22) and cmd_playback.checksum() == cmd.checksum(),"command replay checksum") and ok
 	if ok: print("MOTION_COMMAND_SMOKE=PASS")
+	var alt: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(alt.configure_loadouts(PackedInt32Array([0,2,4,6,8,12,11,0,2,4,6,8,10,13])),"alternate motion loadout") and ok
+	for i in range(12): alt.step(2,1)
+	alt.step(64,0)
+	ok = check(alt.alternate_command_status()[0] == 1,"DP candidate visible") and ok
+	alt.step(98,0)
+	ok = check(alt.active_move_id(0) == 12 and alt.execution_status()[0] == 0,"DP executes equipped full motion") and ok
+	for i in range(6): alt.step(0,0)
+	ok = check(alt.snapshot()[9] == 918,"DP variant damage") and ok
+	for i in range(40): alt.step(0,0)
+	for i in range(30): alt.step(0,66)
+	ok = check(alt.alternate_command_status().slice(3,6) == PackedInt32Array([0,30,30]),"charge P2 ready") and ok
+	alt.step(0,5)
+	ok = check(alt.active_move_id(1) == 13 and alt.execution_status()[2] == 0,"charge executes equipped manual attack") and ok
+	for i in range(10): alt.step(0,0)
+	ok = check(alt.snapshot()[4] == 875,"charge variant damage") and ok
+	var alt_restore: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(alt_restore.load_replay(alt.replay_bytes()) and alt_restore.seek_replay(101) and alt_restore.checksum() == alt.checksum(),"alternate replay") and ok
+	if ok: print("ALTERNATE_COMMAND_SMOKE=PASS")
 	var modern: Object = ClassDB.instantiate("CombatBridge")
 	ok = check(not modern.configure_styles(PackedInt32Array([2,0])) and modern.configure_styles(PackedInt32Array([1,0])),"validated asymmetric controls") and ok
 	for i in range(12): modern.step(2,1)
