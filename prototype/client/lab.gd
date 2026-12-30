@@ -171,6 +171,7 @@ func _draw() -> void:
 	var ground: PackedInt32Array = core.ground_status()
 	var escape: PackedInt32Array = core.escape_status()
 	var crouch: PackedInt32Array = core.crouch_status()
+	var windows: PackedInt32Array = core.strike_window()
 	for i in range(2):
 		var base := 2 + i * 5
 		var hp := snapshot[base+2]
@@ -189,6 +190,9 @@ func _draw() -> void:
 		draw_string(font,Vector2(barx,131),"Stun %d | last %s | received combo %d/%d | input %03d" % [frames[fb+1],RESULTS[frames[fb+2]],frames[fb+3],frames[fb+4],frames[i*2]],0,-1,14,COL[i])
 		if show_ranges and buffer[1+i*2] != 0:
 			draw_string(font,Vector2(barx,193),"Buffered: %s (%d)" % [MOVES[buffer[1+i*2]],buffer[2+i*2]],0,-1,15,COL[i])
+		if show_ranges and windows[i*3] > 0:
+			var contact := "none" if windows[i*3+2] == 0 else str(windows[i*3+2])
+			draw_string(font,Vector2(barx,174),"Active %d–%d | contact %s" % [windows[i*3],windows[i*3+1],contact],0,-1,15,COL[i])
 		var mb := i*7
 		if motion[mb+1] != 0:
 			draw_string(font,Vector2(barx,210),"%s • %d" % [DASHES[motion[mb+1]],motion[mb+2]],0,-1,18,COL[i])
@@ -218,13 +222,13 @@ func _draw() -> void:
 		# Current authoritative volumes; Y is up in Rust and down in Godot.
 		var boxes: PackedInt32Array = core.collision_boxes()
 		for j in range(0, boxes.size(), 6):
-			var is_strike := boxes[j+1] == 1
-			var box_color := Color("#ffd15c") if is_strike else Color("#78d8c6")
+			var is_strike := boxes[j+1] != 0
+			var box_color := Color("#b0a7a0") if boxes[j+1] == 2 else (Color("#ffd15c") if is_strike else Color("#78d8c6"))
 			var rect := Rect2(640+boxes[j+2]*0.55,560-boxes[j+5]*0.85,
 				(boxes[j+4]-boxes[j+2])*0.55,(boxes[j+5]-boxes[j+3])*0.85)
 			draw_rect(rect,Color(box_color,0.12))
 			draw_rect(rect,box_color,false,2.0 if is_strike else 1.0)
-		draw_string(font,Vector2(64,254),"Hurtbox (teal) / Active strike (gold) • current pose",0,-1,15,Color("#aabdc8"))
+		draw_string(font,Vector2(64,254),"Hurtbox (teal) / Live strike (gold) / Spent (gray)",0,-1,15,Color("#aabdc8"))
 	draw_string(font,Vector2(610,110),str(ceili(snapshot[1]/60.0)),0,-1,34,Color.WHITE)
 	if buffer[0] > 0:
 		draw_string(font,Vector2(549,240),"IMPACT STOP %d" % buffer[0],0,-1,20,Color.WHITE)
