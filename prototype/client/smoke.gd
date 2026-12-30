@@ -369,7 +369,7 @@ func _initialize() -> void:
 		training.step(4 if i % 17 == 0 else 2,1)
 	var original: String = training.checksum()
 	var replay: PackedByteArray = training.replay_bytes()
-	ok = check(replay.size() == 286 and training.replay_current(), "recorded replay") and ok
+	ok = check(replay.size() == 288 and training.replay_current(), "recorded replay") and ok
 	for i in range(120): training.step(8,16)
 	ok = check(training.checksum() == original and training.training_stats()[1] == 120, "complete replay") and ok
 	ok = check(training.seek_replay(40) and training.takeover_replay(0), "replay takeover") and ok
@@ -443,6 +443,29 @@ func _initialize() -> void:
 	event.physical_keycode = KEY_H
 	scene._unhandled_key_input(event)
 	ok = check(scene.show_ranges,"collision overlay shortcut") and ok
+	# Palette changes are independent per side and survive other configuration.
+	event.physical_keycode = KEY_X
+	scene._unhandled_key_input(event)
+	event.physical_keycode = KEY_C
+	scene._unhandled_key_input(event)
+	event.physical_keycode = KEY_M
+	scene._unhandled_key_input(event)
+	ok = check(scene.core.fighter_appearances() == PackedInt32Array([1,7]) and scene.core.fighter_profiles() == PackedInt32Array([1,2]),"scene palette channels and profile preserved") and ok
+	var appearance_core: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(not appearance_core.configure_appearances(PackedInt32Array([0,96])) and appearance_core.configure_appearances(PackedInt32Array([95,24])),"validated palette configuration") and ok
+	ok = check(appearance_core.appearance_name(95,0) == "Ivory" and appearance_core.next_appearance(95,0) == 90 and appearance_core.appearance_colors(95).size() == 3,"palette catalog and channel wrap") and ok
+	appearance_core.step(2,1)
+	ok = check(not appearance_core.configure_appearances(PackedInt32Array([0,1])),"palette locked after advancement") and ok
+	var appearance_restore: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(appearance_restore.load_replay(appearance_core.replay_bytes()) and appearance_restore.seek_replay(1) and appearance_restore.fighter_appearances() == PackedInt32Array([95,24]) and appearance_restore.checksum() == appearance_core.checksum(),"palette replay restoration") and ok
+	appearance_core.set_latency_lab(true)
+	ok = check(appearance_core.fighter_appearances() == PackedInt32Array([95,24]),"palette latency preservation") and ok
+	scene.core.reset()
+	ok = check(scene.core.configure_appearances(PackedInt32Array([95,24])),"scene custom colors") and ok
+	scene.arena.sync(scene.core)
+	var mats: Array = scene.arena.armor_materials
+	ok = check(mats[0][0].albedo_color.is_equal_approx(Color("#d3ddd8")) and mats[0][1].albedo_color.is_equal_approx(Color("#6a423d")) and mats[0][2].emission.is_equal_approx(Color("#d5a7ff")) and mats[1][0].albedo_color.is_equal_approx(Color("#33d5c6")),"separate material channels and players") and ok
+	if ok: print("APPEARANCE_SMOKE=PASS")
 	# 3D presentation never advances the core. Verify the actual scene's
 	# viewport, camera, profile scaling, pose and replay restoration.
 	scene.core.reset()
