@@ -165,7 +165,7 @@ implementation does not include GGRS code.
 ## Confirmed checksums, pacing and timeout (control protocol v2)
 
 The control datagram is now 64 bytes, incompatible with v1. The input datagram
-format is unchanged. Current rules revision is 10. Clients must run the same build.
+format is unchanged. Current rules revision is 11. Clients must run the same build.
 Every 8 confirmed simulation frames, the endpoint records a diagnostic checksum
 of the state at that boundary, never the predicted state. A stop-and-wait
 exchange repeats each checkpoint until the other client reports verification;
@@ -232,7 +232,7 @@ and current attack phase, stun, result and latest received combo; no measured
 frame advantage or animation-driven per-limb hitboxes are implemented yet. H shows
 the actual current integer strike and hurt volumes. Special eligibility rules still apply.
 
-Replay format `ZFRP` v2, combat revision 9: a fixed little-endian 38-byte header
+Replay format `ZFRP` v2, combat revision 10: a fixed little-endian 38-byte header
 (including ten strike IDs) and two input bytes per frame, capped at 11,918 bytes. Length, magic/version,
 input masks, no frames after round end, trace and final diagnostic checksums are
 validated before replacing live state. The file contains no executable scripts,
@@ -262,9 +262,9 @@ Combat rules are defined in `src/combat.rs` and the strike catalog in `src/moves
 
 | Default move | Startup | Active | Recovery | Damage | Hitstun | Blockstun | Reach |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Light mid | 3 | 1 | 8 | 80 | 10 | 6 | 120 |
-| Heavy overhead | 6 | 1 | 17 | 140 | 18 | 10 | 145 |
-| Crouching low | 4 | 1 | 13 | 65 | 12 | 7 | 105 |
+| Light mid | 3 | 2 | 7 | 80 | 10 | 6 | 120 |
+| Heavy overhead | 6 | 3 | 15 | 140 | 18 | 10 | 145 |
+| Crouching low | 4 | 2 | 12 | 65 | 12 | 7 | 105 |
 
 Numbers are prototype values, not balance targets. Light can be performed in
 the air; heavy and low must start grounded. Low attacks require a grounded
@@ -277,8 +277,8 @@ Guard + a **fresh** light input while grounded and not crouching starts parry.
 Its ages 1–4 can parry a strike, then ages 5–18 are vulnerable recovery.
 Success stops the attacker for 16 frames and clears the defender's parry action.
 The attacker cannot guard-cancel an active attack. Light can cancel to heavy
-or low on fresh input immediately after hit at the selected light active age
-through active age + 2 (three possible next unfrozen ticks), or via a strike buffered during the confirmed hitstop, never on block/whiff. Heavy/low cannot cancel. Consecutive
+or low on fresh input immediately after the actual contact age
+through contact age + 2 (three possible next unfrozen ticks), or via a strike buffered during the confirmed hitstop, never on block/whiff. Heavy/low cannot cancel. Consecutive
 hits scale damage by 15 percentage points per prior hit with a 35% floor and
 reduce hitstun by two ticks per prior hit with a four-tick floor. This is a
 limited chain prototype, not proof against all infinite sequences.
@@ -291,8 +291,8 @@ damage received during the latest hit sequence, retained until the next hit
 sequence or reset. No general offensive meter, chip, air combos, character progression or final balance are implemented by this stage.
 
 Input bits 5 and 6 now represent heavy and crouch. Bit 7 is reserved and invalid
-for wire/replay/training. Canonical state serialization is v9; replay combat
-revision is 9 and transport rules revision is 10. Previous combat replays and
+for wire/replay/training. Canonical state serialization is v10; replay combat
+revision is 10 and transport rules revision is 11. Previous combat replays and
 previous build handshakes are rejected rather than silently misinterpreted.
 The replay header now contains both loadouts; the UDP packet layout remains unchanged.
 
@@ -362,7 +362,7 @@ not a motion-input parser, option-select system or finalized accessibility
 policy.
 
 Freeze, buffered move, remaining lifetime and cancel eligibility are in
-canonical state v9. The native bridge exposes input_buffer_status() with
+canonical state v10. The native bridge exposes input_buffer_status() with
 [stop, P1 move, P1 lifetime, P2 move, P2 lifetime]; the debug HUD shows
 impact stop and, when H diagnostics are enabled, queued strikes.
 
@@ -414,10 +414,10 @@ No external code or game assets were copied.
 
 ## Sweep, ground strike and recovery options
 
-| Move | Active age | Total ages | Base damage | Reach |
+| Move | Active ages | Total ages | Base damage | Reach |
 |---|---:|---:|---:|---:|
-| Sweep (crouch + fresh heavy) | 8 | 19 | 90 | 110 |
-| Ground strike (fresh light + heavy together, standing) | 4 | 18 | 45 | 105 |
+| Sweep (crouch + fresh heavy) | 8–10 | 19 | 90 | 110 |
+| Ground strike (fresh light + heavy together, standing) | 4–5 | 18 | 45 | 105 |
 
 Sweep is a grounded low with ten ticks of blockstun. It cannot hit airborne
 targets; a clean hit causes the same knockdown as an unbroken throw. Ordinary
@@ -449,12 +449,12 @@ does not advance or initiate recovery. Round termination cancels further
 roll movement. There is no ground relaunch, repeated ground hit or invulnerability after
 wakeup. Overall infinite-combo safety and final balance remain unproven.
 
-The ground-hit cap and roll direction are part of canonical state v9.
+The ground-hit cap and roll direction are part of canonical state v10.
 The native bridge ground_status() returns three integers for each fighter:
 ground hit consumed, recovery roll direction, early rise available.
 The HUD shows recovery prompts and the ground-hit limit. Input bits and
-packet layouts are unchanged, but replay combat revision 9 and transport
-rules revision 10 reject old versions.
+packet layouts are unchanged, but replay combat revision 10 and transport
+rules revision 11 reject old versions.
 
 Research references: [Fighting Game Glossary: Knockdown](https://glossary.infil.net/?t=Knockdown),
 [Quick Rise](https://glossary.infil.net/?t=Quick+Rise),
@@ -502,11 +502,11 @@ introduced by the pulse. The resource does not remove previously taken
 damage; success is an escape attempt, not guaranteed safety. No claim is made
 that all possible future combo loops are eliminated.
 
-Charge and pending input are serialized in canonical state v9 along with
+Charge and pending input are serialized in canonical state v10 along with
 startup/recovery/recoil and outcomes. Native escape_status() exposes three
 integers per fighter: charge available, currently eligible, queued in hitstop.
 Godot shows charge/ready/queued/spent and escape phase. The input layout is
-unchanged; replay combat revision 9 and transport rules revision 10 reject
+unchanged; replay combat revision 10 and transport rules revision 11 reject
 previous versions. All timings, availability and risk values are provisional.
 
 Research: [Fighting Game Glossary: Burst](https://glossary.infil.net/?t=Burst),
@@ -524,23 +524,23 @@ budget, archetype requirement, progression lock or imported executable
 configuration. These are original debug move names and provisional tradeoffs,
 not final animations, performance balance or character selection.
 
-| Slot | ID | Definition | Active age / total | Damage | Reach |
+| Slot | ID | Definition | Active ages / total | Damage | Reach |
 |---|---:|---|---|---:|---:|
-| Light | 0 | Quick jab (default) | 4 / 12 | 80 | 120 |
-| Light | 1 | Long straight | 5 / 15 | 75 | 145 |
-| Heavy | 2 | High hammer (default) | 7 / 24 | 140 | 145 |
-| Heavy | 3 | Close elbow | 6 / 22 | 110 | 105 |
-| Low | 4 | Low poke (default) | 5 / 18 | 65 | 105 |
-| Low | 5 | Long low kick | 6 / 20 | 55 | 130 |
-| Sweep | 6 | Wide sweep (default) | 8 / 19 | 90 | 110 |
-| Sweep | 7 | Short sweep | 7 / 20 | 80 | 90 |
-| Ground | 8 | Ground palm (default) | 4 / 18 | 45 | 105 |
-| Ground | 9 | Ground heel | 5 / 21 | 55 | 95 |
+| Light | 0 | Quick jab (default) | 4–5 / 12 | 80 | 120 |
+| Light | 1 | Long straight | 5–7 / 15 | 75 | 145 |
+| Heavy | 2 | High hammer (default) | 7–9 / 24 | 140 | 145 |
+| Heavy | 3 | Close elbow | 6–7 / 22 | 110 | 105 |
+| Low | 4 | Low poke (default) | 5–6 / 18 | 65 | 105 |
+| Low | 5 | Long low kick | 6–8 / 20 | 55 | 130 |
+| Sweep | 6 | Wide sweep (default) | 8–10 / 19 | 90 | 110 |
+| Sweep | 7 | Short sweep | 7–8 / 20 | 80 | 90 |
+| Ground | 8 | Ground palm (default) | 4–5 / 18 | 45 | 105 |
+| Ground | 9 | Ground heel | 5–7 / 21 | 55 | 95 |
 
 The slot's defense / contact semantics are unchanged (mid, overhead, low,
 knockdown or down-only strike). The chosen definition controls actual active
 age, recovery, reach, damage and stun data used in simulation. Light confirms
-use the chosen light's active age instead of assuming age four. Universal
+use the actual first resolved hit age, including a late active frame. Universal
 throw, parry, dodge, movement and combo-escape mechanics are not loadout slots yet.
 The preceding sections' numeric strike examples describe default moves.
 
@@ -553,12 +553,12 @@ a live round advances, never in replay, latency or direct network mode.
 Reset and latency-mode transitions preserve the selected pair. Saved replays
 restore the recorded pair and interactive takeover retains it.
 
-Canonical state v9 includes all five stable IDs for both fighters. Replay
+Canonical state v10 includes all five stable IDs for both fighters. Replay
 format v2 stores them at bytes 28–37 in P1-then-P2 slot order, following the
 existing magic/format/revision/count/final-hash/trace-hash prefix. Malformed
 IDs, wrong slots, changed valid IDs inconsistent with the final state checksum,
 and old versions are rejected. Control protocol layout is unchanged;
-rules revision 10 and initial-state checksum bind both agreed loadouts.
+rules revision 11 and initial-state checksum bind both agreed loadouts.
 Private peers must configure the same pair out of band before connection;
 there is no negotiation, server validation, matchmaking or ranked set lock yet.
 Replay hashes are diagnostic, not authentication.
@@ -577,7 +577,8 @@ No external code or game assets were imported.
 
 The authoritative core uses closed integer rectangles, with Y up, no floating
 point or physics-engine dependency. Each of the ten selected strikes exposes
-one active-age rectangle with its own horizontal tip and vertical band.
+an authored profile of two or three active-age rectangles, each with its own
+horizontal tip and vertical band.
 The target pose has three standing/air volumes, two crouching volumes, or one
 downed volume. A normal standing torso retains nominal center-based reach;
 actual limb/pose overlaps can be shorter or longer than the old distance test.
@@ -586,20 +587,53 @@ facing lock, animation-driven geometry, multihit, or final character anatomy.
 
 Crouch pose updates on unfrozen simulation ticks, including committed low and
 sweep attacks; the explicit pose bit is frozen through hitstop and serialized
-in canonical v9. Low strikes still require a grounded target; ground strikes
+in canonical v10. Low strikes still require a grounded target; ground strikes
 still require the old and current downed state and one-hit cap. Dodge, parry,
 guard, wakeup, throw and combo-escape priorities are unchanged. Throws,
 escape pulses and body push remain separate existing center-distance rules.
 
-H toggles teal physical hurtboxes and gold current active strike rectangles.
+H toggles teal physical hurtboxes, gold live strike rectangles and gray spent
+strike rectangles.
 The native collision_boxes() API emits flat [player,kind,left,bottom,right,top]
-records (kind 0 hurt, 1 strike). Crouch_status exposes both pose bits.
+records (kind 0 hurt, 1 live strike, 2 spent strike). crouch_status exposes both pose bits.
+strike_window() emits first/last active age and contact age for each player.
 The overlay shows the *current* post-resolution state, not the pre-contact
 snapshot; a trade can clear the attack volume immediately. Hurtboxes alone
 do not imply vulnerability. There is no separate eligibility/pushbox display.
 
-Replay format remains v2 with combat revision 9; wire layouts unchanged with
-rules revision 10; previous versions are deliberately rejected. Geometry and
+Replay format remains v2 with combat revision 10; wire layouts unchanged with
+rules revision 11; previous versions are deliberately rejected. Geometry and
 pose behavior remain provisional. Research: [Ikemen GO collision triggers](https://github.com/ikemen-engine/Ikemen-GO/wiki/Triggers-%28new%29)
 and [collision configuration](https://github.com/ikemen-engine/Ikemen-GO/wiki/State-controllers-%28changed%29).
 Only generic design concepts were used; no source or assets copied.
+
+
+## Authored multi-active strike windows
+
+All ten catalog profiles now contain two or three active ticks, each with a
+unique geometric profile; the first tick retains the previous volume. Total
+duration and first active age are unchanged, so extra active ticks replace
+some recovery. Each profile is static original data in moveset.rs; active
+duration is derived from profile length. The nominal reach is the first-frame
+standing-torso baseline; later tips may retract.
+
+A whiff can connect on a subsequent eligible active tick. First resolved
+contact (hit, block, parry, dodge, ground hit) consumes the swing for this
+opponent, even if an active rectangle remains. A purely ineligible target
+(e.g. airborne against low, protected wakeup) does not consume it. Contact
+age is zero until contact, assigned from the immutable snapshot before either
+fighter's effects, serialized in canonical state v10 and cleared with a new
+action or interrupted action. Hitstop freezes ages; it never duplicates damage.
+Light hit-confirm cancellation uses the actual contact age through +2, not
+the first declared active age. No true multihit attacks or damage changes.
+
+H displays actual active windows and first resolved contact age. A gray
+rectangle is an authored active volume that cannot hit again; gold does not
+guarantee eligibility. Recovery removes the rectangle. Replays keep format v2
+but use combat revision 10; controls/input lengths remain unchanged, rules
+revision 11 rejects old builds. Test-only network mode "late" deliberately
+exercises a second-frame Long straight hit and its spent final frame.
+
+Research: [Fighting Game Glossary: Active](https://glossary.infil.net/?t=Active)
+and [Ikemen GO active HitDef configuration](https://github.com/ikemen-engine/Ikemen-GO/wiki/State-controllers-%28new%29).
+Original geometry/timings; no external source or assets copied.
