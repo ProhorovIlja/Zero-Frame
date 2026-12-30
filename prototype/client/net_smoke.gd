@@ -9,27 +9,35 @@ var custom_mode := false
 var late_mode := false
 var command_mode := false
 var modern_mode := false
+var special_mode := false
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 4 and (args.size() != 5 or args[4] not in ["custom","late","commands","modern"]):
+	if args.size() != 4 and (args.size() != 5 or args[4] not in ["custom","late","commands","modern","specials"]):
 		push_error("Expected local_port remote_port session player")
 		quit(2)
 		return
 	bridge = ClassDB.instantiate("CombatBridge")
 	reference = ClassDB.instantiate("CombatBridge")
 	command_mode = args.size() == 5 and args[4] == "commands"
-	modern_mode = args.size() == 5 and args[4] == "modern"
+	special_mode = args.size() == 5 and args[4] == "specials"
+	modern_mode = args.size() == 5 and (args[4] == "modern" or special_mode)
 	if modern_mode:
 		var styles := PackedInt32Array([1,0])
 		if not bridge.configure_styles(styles) or not reference.configure_styles(styles):
 			push_error("Modern styles setup failed")
 			quit(15)
 			return
+	if special_mode:
+		var variant_ids := PackedInt32Array([0,2,4,6,8,12,11,0,2,4,6,8,10,13])
+		if not bridge.configure_loadouts(variant_ids) or not reference.configure_loadouts(variant_ids):
+			push_error("Special variant config failed")
+			quit(17)
+			return
 	custom_mode = args.size() == 5 and not command_mode and not modern_mode
 	late_mode = custom_mode and args[4] == "late"
 	if custom_mode:
-		var ids := PackedInt32Array([1,2,4,6,8,0,3,5,7,9])
+		var ids := PackedInt32Array([1,2,4,6,8,10,11,0,3,5,7,9,10,11])
 		if not bridge.configure_loadouts(ids) or not reference.configure_loadouts(ids):
 			push_error("Custom loadout setup failed")
 			quit(11)
@@ -41,6 +49,12 @@ func _initialize() -> void:
 	for i in range(TARGET):
 		var bits := input_pair(i)
 		reference.step(bits[0],bits[1])
+		if special_mode:
+			if (i == 12 and (reference.active_move_id(0) != 12 or reference.execution_status()[0] != 1)) or (i == 18 and reference.snapshot()[9] != 935) or (i == 62 and (reference.active_move_id(1) != 13 or reference.execution_status()[2] != 0)) or (i == 72 and reference.snapshot()[4] != 875):
+				push_error("Special variant reference did not verify both selected commands")
+				quit(18)
+				return
+			continue
 		if modern_mode:
 			if (i == 12 and (reference.active_move_id(0) != 10 or reference.execution_status()[0] != 1)) or (i == 20 and reference.snapshot()[9] != 916) or (i == 62 and (reference.active_move_id(1) != 11 or reference.execution_status()[2] != 0)) or (i == 69 and reference.snapshot()[4] != 910):
 				push_error("Modern reference did not verify shortcut vs manual damage")
