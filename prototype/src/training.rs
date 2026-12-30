@@ -1,6 +1,6 @@
 //! Local-only replay, branch takeover and dummy input recording.
 //! No changes to authoritative combat rules or networked modes.
-use crate::{State, rollback::Session, replay::{Replay,Error as ReplayError}};
+use crate::{State, moveset::Moveset, rollback::Session, replay::{Replay,Error as ReplayError}};
 
 pub const DUMMY_LIMIT: usize = 600;
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -20,15 +20,22 @@ pub struct Lab {
 }
 impl Default for Lab {
     fn default() -> Self {
-        Self { session:Session::new(State::default(),32),trace:Vec::new(),playback:None,
-            dummy:Vec::new(),dummy_mode:DummyMode::Idle,dummy_pos:0 }
+        Self::with_movesets([Moveset::default();2])
     }
 }
 impl Lab {
+    pub fn with_movesets(pair:[Moveset;2])->Self {
+        Self {session:Session::new(State::with_movesets(pair),32),trace:Vec::new(),playback:None,
+            dummy:Vec::new(),dummy_mode:DummyMode::Idle,dummy_pos:0}
+    }
+    pub fn configure(&mut self,pair:[Moveset;2])->Result<(),Error>{
+        if self.frame()!=0 || self.playback.is_some() || self.dummy_mode!=DummyMode::Idle {return Err(Error::Mode);}
+        self.session=Session::new(State::with_movesets(pair),32);Ok(())
+    }
     pub fn state(&self) -> State { self.session.state() }
     pub fn frame(&self) -> u64 { self.session.frame() }
     pub fn reset(&mut self) {
-        self.session=Session::new(State::default(),32); self.trace.clear(); self.playback=None;
+        self.session=Session::new(State::with_movesets(self.state().movesets()),32); self.trace.clear(); self.playback=None;
         self.dummy_mode=DummyMode::Idle; self.dummy_pos=0; // keep the recorded clip
     }
     pub fn recorded_len(&self) -> usize { self.trace.len() }
@@ -88,10 +95,11 @@ impl Lab {
         if let Some(p)=&self.playback {
             if p.takeover.is_none() { return Ok(p.source.clone()); }
         }
-        Replay::from_inputs(self.trace.clone()).map_err(Error::Replay)
+        Replay::with_movesets(self.trace.clone(),self.state().movesets()).map_err(Error::Replay)
     }
     pub fn start_playback(&mut self, source:Replay) {
         self.reset();
+        self.session=Session::new(State::with_movesets(source.movesets()),32);
         self.playback=Some(Playback { source,cursor:0,takeover:None });
     }
     pub fn replay_current(&mut self) -> Result<(),Error> {
@@ -105,7 +113,7 @@ impl Lab {
         let p=self.playback.as_mut().ok_or(Error::Mode)?;
         if p.takeover.is_some() { return Err(Error::Mode); }
         if frame>p.source.len() { return Err(Error::Position); }
-        let mut session=Session::new(State::default(),32);
+        let mut session=Session::new(State::with_movesets(p.source.movesets()),32);
         for &input in &p.source.inputs()[..frame] { session.advance(input).map_err(|_|Error::Simulation)?; }
         self.session=session;
         self.trace=p.source.inputs()[..frame].to_vec();
