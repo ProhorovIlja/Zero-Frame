@@ -1,71 +1,144 @@
 //! Experimental deterministic 60 Hz simulation. Values are placeholders.
+pub mod combat;
+use combat::{Move, Stun, ResultKind, Level};
 pub const LEFT: u8 = 1;
 pub const RIGHT: u8 = 2;
 pub const ATTACK: u8 = 4;
 pub const JUMP: u8 = 8;
 pub const GUARD: u8 = 16;
+pub const HEAVY: u8 = 32;
+pub const CROUCH: u8 = 64;
+pub const INPUT_MASK: u8 = LEFT | RIGHT | ATTACK | JUMP | GUARD | HEAVY | CROUCH;
 pub const ROUND_TICKS: u32 = 99 * 60;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Fighter { pub x: i32, pub y: i32, pub vy: i32, pub health: u16, pub age: u8, pub facing: i8, pub previous: u8 }
+pub struct Fighter {
+    pub x: i32, pub y: i32, pub vy: i32, pub health: u16,
+    pub age: u8, pub facing: i8, pub previous: u8,
+    pub action: Move, pub stun: Stun, pub stun_left: u8, pub result: ResultKind,
+    // Damage taken during the latest hit sequence, for the training display.
+    pub combo_hits: u8, pub combo_damage: u16,
+}
+impl Fighter {
+    fn start(&mut self, action:Move) {
+        self.action=action; self.age=1; self.result=ResultKind::None;
+    }
+    fn clear_action(&mut self) { self.action=Move::None; self.age=0; }
+    fn apply_stun(&mut self, kind:Stun, duration:u8) {
+        self.clear_action(); self.stun=kind; self.stun_left=duration;
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct State { pub tick: u32, pub remaining: u32, pub fighters: [Fighter; 2] }
 impl Default for State {
     fn default() -> Self {
-        let f = Fighter { x: -100, y: 0, vy: 0, health: 1000, age: 0, facing: 1, previous: 0 };
-        Self { tick: 0, remaining: ROUND_TICKS, fighters: [f, Fighter { x: 100, facing: -1, ..f }] }
+        let f = Fighter { x:-100,y:0,vy:0,health:1000,age:0,facing:1,previous:0,
+            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0 };
+        Self { tick:0,remaining:ROUND_TICKS,fighters:[f,Fighter { x:100,facing:-1,..f }] }
     }
 }
 impl State {
     pub fn reset(&mut self) { *self = Self::default(); }
-    /// Versioned canonical little-endian encoding, independent of struct padding.
+    /// Canonical encoding v2 includes all combat state, independent of struct padding.
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        let mut b = vec![1];
+        let mut b=vec![2];
         b.extend(self.tick.to_le_bytes()); b.extend(self.remaining.to_le_bytes());
         for f in self.fighters {
             b.extend(f.x.to_le_bytes()); b.extend(f.y.to_le_bytes()); b.extend(f.vy.to_le_bytes());
-            b.extend(f.health.to_le_bytes()); b.extend([f.age, f.facing as u8, f.previous]);
+            b.extend(f.health.to_le_bytes());
+            b.extend([f.age,f.facing as u8,f.previous,f.action as u8,f.stun as u8,f.stun_left,f.result as u8,f.combo_hits]);
+            b.extend(f.combo_damage.to_le_bytes());
         }
         b
     }
     /// Diagnostic checksum, not a cryptographic integrity mechanism.
     pub fn checksum(&self) -> u64 {
-        self.canonical_bytes().iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3))
+        self.canonical_bytes().iter().fold(0xcbf29ce484222325u64,|h,b|(h^u64::from(*b)).wrapping_mul(0x100000001b3))
     }
-    pub fn step(&mut self, input: [u8; 2]) {
-        if self.remaining == 0 || self.fighters.iter().any(|f| f.health == 0) { return; }
-        let input = input.map(|b| b & (LEFT | RIGHT | ATTACK | JUMP | GUARD));
-        let old = self.fighters;
-        for (f, bits) in self.fighters.iter_mut().zip(input) {
-            if f.age == 0 && bits & GUARD == 0 {
-                let dx = i32::from(bits & RIGHT != 0) - i32::from(bits & LEFT != 0);
-                f.x = (f.x + dx * 8).clamp(-1000, 1000);
-                if bits & ATTACK != 0 && f.previous & ATTACK == 0 { f.age = 1; }
-            } else if f.age != 0 { f.age = if f.age >= 12 { 0 } else { f.age + 1 }; }
-            if f.y == 0 && f.age == 0 && bits & GUARD == 0 && bits & JUMP != 0 && f.previous & JUMP == 0 { f.vy = 24; }
-            f.y = (f.y + f.vy).max(0);
-            f.vy = if f.y == 0 { 0 } else { f.vy - 2 };
-            f.previous = bits;
+    pub fn step(&mut self,input:[u8;2]) {
+        if self.remaining==0 || self.fighters.iter().any(|f| f.health==0) { return; }
+        let input=input.map(|b|b&INPUT_MASK);
+        let old=self.fighters;
+        for (f,bits) in self.fighters.iter_mut().zip(input) {
+            let requested=combat::requested(bits,f.previous,f.y==0);
+            // The tick after the declared final age is immediately actionable.
+            if f.stun_left==0 && f.action!=Move::None && f.age>=f.action.total() { f.clear_action(); }
+            if f.stun_left>0 {
+                f.stun_left-=1;
+                if f.stun_left==0 { f.stun=Stun::None; }
+            } else if f.action!=Move::None {
+                // One hit-confirm-only cancel, from Light into Heavy or Low.
+                if f.action==Move::Light && f.result==ResultKind::Hit && (4..=6).contains(&f.age) &&
+                    matches!(requested,Move::Heavy | Move::Low) {
+                    f.start(requested);
+                } else { f.age+=1; }
+            } else {
+                if bits & (GUARD|CROUCH)==0 {
+                    let dx=i32::from(bits&RIGHT!=0)-i32::from(bits&LEFT!=0);
+                    f.x=(f.x+dx*8).clamp(-1000,1000);
+                }
+                if requested!=Move::None { f.start(requested); }
+                else if f.y==0 && bits & (GUARD|CROUCH)==0 && bits&JUMP!=0 && f.previous&JUMP==0 { f.vy=24; }
+            }
+            f.y=(f.y+f.vy).max(0);
+            f.vy=if f.y==0 {0}else{f.vy-2};
+            f.previous=bits;
         }
-        // Grounded pushboxes: preserve prior ordering and resolve symmetrically.
-        if self.fighters.iter().all(|f| f.y < 48) {
-            let (l,r) = if old[0].x <= old[1].x { (0,1) } else { (1,0) };
-            if self.fighters[r].x - self.fighters[l].x < 48 {
-                let center = ((self.fighters[l].x + self.fighters[r].x) / 2).clamp(-976,976);
-                self.fighters[l].x = center - 24;
-                self.fighters[r].x = center + 24;
+        if self.fighters.iter().all(|f|f.y<48) {
+            let (l,r)=if old[0].x<=old[1].x {(0,1)}else{(1,0)};
+            if self.fighters[r].x-self.fighters[l].x<48 {
+                let center=((self.fighters[l].x+self.fighters[r].x)/2).clamp(-976,976);
+                self.fighters[l].x=center-24; self.fighters[r].x=center+24;
             }
         }
-        let [a,b] = self.fighters;
-        if a.x != b.x {
-            self.fighters[0].facing = if a.x < b.x { 1 } else { -1 };
-            self.fighters[1].facing = -self.fighters[0].facing;
+        if self.fighters[0].x!=self.fighters[1].x {
+            self.fighters[0].facing=if self.fighters[0].x<self.fighters[1].x {1}else{-1};
+            self.fighters[1].facing=-self.fighters[0].facing;
         }
-        if a.x.abs_diff(b.x) <= 120 && a.y.abs_diff(b.y) <= 48 {
-            if a.age == 4 { self.fighters[1].health = b.health.saturating_sub(if b.age == 0 && b.y == 0 && input[1] & GUARD != 0 { 0 } else { 80 }); }
-            if b.age == 4 { self.fighters[0].health = a.health.saturating_sub(if a.age == 0 && a.y == 0 && input[0] & GUARD != 0 { 0 } else { 80 }); }
+        // Resolve contacts against the same immutable post-movement snapshot.
+        // A simultaneous trade cannot be suppressed by player iteration order.
+        let current=self.fighters;
+        let mut contacts=[None;2];
+        for i in 0..2 {
+            let a=current[i]; let b=current[1-i];
+            let Some(data)=a.action.data() else {continue};
+            if a.age!=data.active || a.x.abs_diff(b.x)>data.range || a.y.abs_diff(b.y)>48 ||
+                (data.level==Level::Low && b.y!=0) {continue;}
+            let locked=old[1-i].stun_left>0 && old[1-i].stun!=Stun::Block;
+            let result=if b.action==Move::Parry && b.age<=4 && b.y==0 {
+                ResultKind::Parried
+            } else if !locked && b.action==Move::None && b.y==0 && input[1-i]&GUARD!=0 &&
+                combat::blocks(data.level,input[1-i]&CROUCH!=0) {
+                ResultKind::Blocked
+            } else {ResultKind::Hit};
+            contacts[i]=Some((data,result));
         }
-        self.tick += 1;
-        self.remaining -= 1;
+        for (i,contact) in contacts.into_iter().enumerate() {
+            let Some((data,result))=contact else {continue};
+            let defender=1-i;
+            self.fighters[i].result=result;
+            match result {
+                ResultKind::Parried=>{
+                    self.fighters[i].apply_stun(Stun::Parried,16);
+                    self.fighters[defender].clear_action();
+                    self.fighters[defender].result=ResultKind::ParrySuccess;
+                }
+                ResultKind::Blocked=>{
+                    self.fighters[defender].apply_stun(Stun::Block,data.blockstun);
+                }
+                ResultKind::Hit=>{
+                    let victim=&mut self.fighters[defender];
+                    let prior=if old[defender].stun_left>0 && old[defender].stun==Stun::Hit {old[defender].combo_hits}else{0};
+                    let (damage,duration)=combat::scaled(data,prior);
+                    let actual=damage.min(victim.health);
+                    victim.health-=actual;
+                    victim.combo_hits=prior.saturating_add(1);
+                    victim.combo_damage=if prior==0 {actual}else{old[defender].combo_damage.saturating_add(actual)};
+                    victim.apply_stun(Stun::Hit,duration);
+                }
+                _=>{}
+            }
+        }
+        self.tick+=1; self.remaining-=1;
     }
 }
 #[cfg(test)]
@@ -134,7 +207,7 @@ mod extended_tests {
     #[test] fn pushboxes_and_unknown_bits() {
         let mut s = State::default(); for _ in 0..100 { s.step([RIGHT,LEFT]); }
         assert_eq!(s.fighters[1].x-s.fighters[0].x,48);
-        let mut a = s; let mut b = s; a.step([0xe0,0]); b.step([0,0]); assert_eq!(a,b);
+        let mut a = s; let mut b = s; a.step([0x80,0]); b.step([0,0]); assert_eq!(a,b);
     }
     #[test] fn correction_matches_authoritative_trace() {
         let mut t = Timeline::new(32); let mut truth = State::default();
