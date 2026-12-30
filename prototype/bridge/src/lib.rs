@@ -1,12 +1,12 @@
 //! Godot presentation boundary. Rust owns authoritative combat state.
 use godot::prelude::*;
-use zero_frame_core::{State, peer::LatencyLab, training::{Lab,DummyMode}, transport::{LoopbackLink,Error as NetError}};
+use zero_frame_core::{State, moveset::{self,Moveset}, peer::LatencyLab, training::{Lab,DummyMode}, transport::{LoopbackLink,Error as NetError}};
 
 enum Mode { Local(Lab), Simulated(LatencyLab), Direct(LoopbackLink) }
 impl Mode {
-    fn new(simulated: bool) -> Self {
-        if simulated { Self::Simulated(LatencyLab::new(State::default())) }
-        else { Self::Local(Lab::default()) }
+    fn new(simulated: bool,pair:[Moveset;2]) -> Self {
+        if simulated { Self::Simulated(LatencyLab::new(State::with_movesets(pair))) }
+        else { Self::Local(Lab::with_movesets(pair)) }
     }
     fn state(&self) -> State {
         match self { Self::Local(s) => s.state(), Self::Simulated(l) => l.peer().state(), Self::Direct(l) => l.endpoint().peer().state() }
@@ -23,7 +23,7 @@ struct CombatBridge {
 #[godot_api]
 impl IRefCounted for CombatBridge {
     fn init(base: Base<RefCounted>) -> Self {
-        Self { base, mode: Mode::new(false) }
+        Self { base, mode: Mode::new(false,[Moveset::default();2]) }
     }
 }
 
@@ -48,7 +48,7 @@ impl CombatBridge {
     fn reset(&mut self) {
         match &mut self.mode {
             Mode::Local(l)=>l.reset(),
-            Mode::Simulated(_)=>self.mode=Mode::new(true),
+            Mode::Simulated(_)=>self.mode=Mode::new(true,self.mode.state().movesets()),
             Mode::Direct(_)=>{},
         }
     }
@@ -56,7 +56,34 @@ impl CombatBridge {
     // Changing the lab mode always starts a new match.
     #[func]
     fn set_latency_lab(&mut self, enabled: bool) {
-        if !matches!(self.mode,Mode::Direct(_)) { self.mode = Mode::new(enabled); }
+        if !matches!(self.mode,Mode::Direct(_)) { self.mode = Mode::new(enabled,self.mode.state().movesets()); }
+    }
+
+    // Pair of five stable strike IDs, ordered by command slot.
+    #[func]
+    fn loadouts(&self)->PackedInt32Array {
+        let ids=moveset::encode_pair(self.mode.state().movesets()).map(i32::from);
+        PackedInt32Array::from(ids.as_slice())
+    }
+    #[func]
+    fn configure_loadouts(&mut self,ids:PackedInt32Array)->bool {
+        let Ok(raw)=ids.as_slice().iter().map(|&v|u8::try_from(v)).collect::<Result<Vec<_>,_>>() else {return false;};
+        let Ok(pair)=moveset::decode_pair(&raw) else {return false;};
+        if let Mode::Local(l)=&mut self.mode {l.configure(pair).is_ok()}else{false}
+    }
+    #[func]
+    fn strike_name(&self,id:i64)->GString {
+        u8::try_from(id).ok().and_then(moveset::definition).map_or_else(GString::new,|d|GString::from(d.name))
+    }
+    #[func]
+    fn next_strike_id(&self,id:i64)->i32 {
+        u8::try_from(id).ok().and_then(moveset::next_id).map_or(-1,i32::from)
+    }
+    #[func]
+    fn active_move_id(&self,player:i64)->i32 {
+        if !(0..=1).contains(&player) {return -1;}
+        let f=self.mode.state().fighters[player as usize];
+        f.moveset.selected(f.action).map_or(-1,|d|i32::from(d.id))
     }
 
     // Local-only replay/training functions. Network simulation cannot call these.
@@ -115,15 +142,15 @@ impl CombatBridge {
         let mut data=[0i32;20];
         for (i,f) in state.fighters.iter().enumerate() {
             data[i*2]=i32::from(f.previous);
-            data[i*2+1]=i32::from(zero_frame_core::combat::phase(f.action,f.age,f.stun,f.stun_left));
+            data[i*2+1]=i32::from(f.phase());
             let base=4+i*8;
-            let move_data=f.action.data();
+            let move_data=f.move_data();
             let (reach,active)=if f.action==zero_frame_core::combat::Move::Throw {
                 (zero_frame_core::combat::THROW_RANGE as i32,i32::from(zero_frame_core::combat::THROW_ACTIVE))
             } else if f.action==zero_frame_core::combat::Move::Dodge { (0,2) }
             else { (move_data.map_or(0,|d|d.range as i32),move_data.map_or(0,|d|i32::from(d.active))) };
             data[base..base+8].copy_from_slice(&[f.action as i32,i32::from(f.stun_left),f.result as i32,
-                i32::from(f.combo_hits),i32::from(f.combo_damage),reach,active,i32::from(f.action.total())]);
+                i32::from(f.combo_hits),i32::from(f.combo_damage),reach,active,i32::from(f.move_total())]);
         }
         PackedInt32Array::from(data.as_slice())
     }
@@ -187,7 +214,7 @@ impl CombatBridge {
     fn start_loopback(&mut self, local_port:i64, remote_port:i64, session:i64, player:i64) -> bool {
         if matches!(self.mode,Mode::Direct(_)) || !(1..=65535).contains(&local_port) ||
             !(1..=65535).contains(&remote_port) || session<=0 || !(0..=1).contains(&player) { return false; }
-        match LoopbackLink::bind(local_port as u16,remote_port as u16,session as u64,player as u8) {
+        match LoopbackLink::bind_with_movesets(local_port as u16,remote_port as u16,session as u64,player as u8,self.mode.state().movesets()) {
             Ok(l) => { self.mode=Mode::Direct(l); true }
             Err(_) => false,
         }
