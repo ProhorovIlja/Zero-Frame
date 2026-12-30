@@ -14,6 +14,8 @@ var simulation_error := false
 var notice := ""
 var show_ranges := false
 var selected_slot := 0
+var appearance_channel := 0
+const APPEARANCE_CHANNELS := ["Armor","Shell","Visor"]
 const SLOT_NAMES := ["Light","Heavy","Low","Sweep","Ground","Forward special","Back special"]
 const ReplayStore = preload("res://replay_store.gd")
 const PHASES := ["idle","startup","active","recovery","hitstun","blockstun","parried","grabbed","knockdown","wakeup","throw recovery","throw break","escape startup","escape recovery","escape recoil"]
@@ -67,6 +69,17 @@ func _ready() -> void:
 			return
 		if not core.configure_profiles(PackedInt32Array([names.find(fields[0]),names.find(fields[1])])):
 			push_error("Profile pair rejected")
+			get_tree().quit(2)
+			return
+	for arg in OS.get_cmdline_user_args():
+		if not arg.begins_with("--appearance="): continue
+		var fields := arg.trim_prefix("--appearance=").split(",")
+		if fields.size() != 2 or not fields[0].is_valid_int() or not fields[1].is_valid_int() or not int(fields[0]) in range(96) or not int(fields[1]) in range(96):
+			push_error("Expected --appearance=0,95 (two palette IDs, 0 to 95)")
+			get_tree().quit(2)
+			return
+		if not core.configure_appearances(PackedInt32Array([int(fields[0]),int(fields[1])])):
+			push_error("Appearance pair rejected")
 			get_tree().quit(2)
 			return
 	for arg in OS.get_cmdline_user_args():
@@ -219,6 +232,21 @@ func _unhandled_key_input(event: InputEvent) -> void:
 						paused = true
 						simulation_error = false
 					else: notice = "Profile change rejected"
+			KEY_C:
+				appearance_channel = (appearance_channel+1)%3
+			KEY_X, KEY_M:
+				if info[0] != 0:
+					notice = "Exit playback (R) before changing appearance"
+				else:
+					var player := 0 if event.physical_keycode == KEY_X else 1
+					var ids: PackedInt32Array = core.fighter_appearances()
+					ids[player] = core.next_appearance(ids[player],appearance_channel)
+					core.reset()
+					if core.configure_appearances(ids):
+						notice = "P%d %s: %s — new round" % [player+1,APPEARANCE_CHANNELS[appearance_channel],core.appearance_name(ids[player],appearance_channel)]
+						paused = true
+						simulation_error = false
+					else: notice = "Appearance rejected"
 			KEY_F12:
 				selected_slot = (selected_slot + 1) % SLOT_NAMES.size()
 			KEY_F10, KEY_F11:
@@ -267,6 +295,9 @@ func _draw() -> void:
 	var execution: PackedInt32Array = core.execution_status()
 	var selected_ids: PackedInt32Array = core.loadouts()
 	var profiles: PackedInt32Array = core.fighter_profiles()
+	var appearances: PackedInt32Array = core.fighter_appearances()
+	if not direct_link and not latency_lab:
+		draw_string(font,Vector2(470,42),"%s: P1 %s / P2 %s | C select • X/M cycle + reset" % [APPEARANCE_CHANNELS[appearance_channel],core.appearance_name(appearances[0],appearance_channel),core.appearance_name(appearances[1],appearance_channel)],0,-1,16,Color("#c6d9e3"))
 	for i in range(2):
 		var base := 2 + i * 5
 		var hp := snapshot[base+2]
@@ -314,18 +345,24 @@ func _draw() -> void:
 		elif ground[gb+1] != 0:
 			draw_string(font,Vector2(barx,230),"Recovery roll",0,-1,15,COL[i])
 		if not view_3d:
+			var colors: PackedInt32Array = core.appearance_colors(appearances[i])
+			var armor_color := Color.hex((colors[0]<<8)|255)
+			var shell_color := Color.hex((colors[1]<<8)|255)
+			var visor_color := armor_color.lightened(0.28) if colors[2] == 0 else Color.hex((colors[2]<<8)|255)
 			var crouched := crouch[i] != 0
 			var body_height := (54.0 if crouched or frames[i*2+1] == 9 else 80.0)*scale
 			if frames[i*2+1] == 8:
-				draw_rect(Rect2(pos-Vector2(38,20)*scale,Vector2(76,20)*scale),COL[i])
+				draw_rect(Rect2(pos-Vector2(38,20)*scale,Vector2(76,20)*scale),armor_color)
 			else:
-				draw_rect(Rect2(pos-Vector2(14*scale,body_height),Vector2(28*scale,body_height)),COL[i])
-				draw_circle(pos-Vector2(0,body_height+14*scale),14*scale,COL[i])
+				draw_rect(Rect2(pos-Vector2(14*scale,body_height),Vector2(28*scale,body_height)),armor_color)
+				draw_circle(pos-Vector2(0,body_height+14*scale),14*scale,shell_color)
+				draw_line(pos-Vector2(8*scale,body_height+14*scale),pos+Vector2(8*scale,-body_height-14*scale),visor_color,4.0*scale)
 				draw_line(pos-Vector2(0,body_height*0.75),pos+Vector2(snapshot[base+4]*24,-body_height*0.6),Color.WHITE,4)
 				if frames[fb] == 6 and frames[i*2+1] == 2:
 					draw_arc(pos-Vector2(0,45),38,0,TAU,32,COL[i],2)
 				if frames[i*2+1] == 12:
 					draw_arc(pos-Vector2(0,45),45,0,TAU,32,COL[i],3)
+		draw_string(font,pos+Vector2(-10,18),"P%d" % (i+1),0,-1,13,COL[i])
 	if effects_enabled and not view_3d:
 		var impacts: PackedInt32Array = core.impact_data()
 		for lane in range(4):
