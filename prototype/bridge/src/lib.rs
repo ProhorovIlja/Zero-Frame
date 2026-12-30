@@ -189,6 +189,18 @@ impl CombatBridge {
         PackedInt32Array::from(self.mode.state().fighters.map(|f|i32::from(f.crouched)).as_slice())
     }
 
+    // Per fighter: motion stage, remaining inclusive session ticks,
+    // facing at motion start. Completed motions use the normal strike buffer.
+    #[func]
+    fn command_status(&self) -> PackedInt32Array {
+        let state=self.mode.state();
+        let mut data=[0i32;6];
+        for (i,f) in state.fighters.iter().enumerate() {
+            data[i*3..i*3+3].copy_from_slice(&[f.command.stage as i32,i32::from(f.command.left),i32::from(f.command.facing)]);
+        }
+        PackedInt32Array::from(data.as_slice())
+    }
+
     // Shared impact freeze and each fighter's pending strike and lifetime.
     #[func]
     fn input_buffer_status(&self) -> PackedInt32Array {
