@@ -980,3 +980,22 @@ replaying a round does not reconstruct the full set scoreboard. Networked
 multi-round synchronization, round intro/outro timing, rematch negotiation
 and persistent match history are not implemented yet.
 
+
+### Windows cross-build candidate (Linux host)
+
+The first portable candidate was compiled with the official Rust 1.97.1
+`x86_64-pc-windows-gnullvm` standard library and LLVM-MinGW 20261215 MSVCRT.
+With these tools in PATH and existing vendored Cargo dependencies configured:
+
+```sh
+CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang \
+  cargo build --locked --release --target x86_64-pc-windows-gnullvm \
+  --manifest-path prototype/bridge/Cargo.toml
+```
+
+The resulting PE32+ DLL exports `gdext_rust_init` and imports `libunwind.dll`.
+Place the DLL under client/bin and the matching x64 LLVM-MinGW libunwind.dll
+next to the official Windows Godot executable. Run Godot with
+`--headless --path client --import`, then `--path client`. Bundle the downloaded
+CC0 asset, OGG files, and license notices before distributing. Windows runtime
+testing remains pending; the Linux equivalent package passed import and training smoke.
