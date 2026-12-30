@@ -27,6 +27,21 @@ func _initialize() -> void:
 	ok = check(c.snapshot()[3] > 0, "jump mismatch") and ok
 	c.reset()
 	ok = check(c.snapshot()[0] == 0 and c.snapshot()[9] == 1000, "reset mismatch") and ok
+	# Compare the full native state, not just displayed coordinates.
+	var local: Object = ClassDB.instantiate("CombatBridge")
+	c.set_latency_lab(true)
+	for i in range(600):
+		var a := 4 if i % 19 == 0 else (8 if i % 21 == 0 else 2)
+		var b := 4 if i % 17 == 0 else (16 if i % 5 == 0 else 1)
+		ok = check(local.step(a,b) and c.step(a,b), "latency step") and ok
+	ok = check(c.flush_latency_lab(), "latency drain") and ok
+	var stats: PackedInt64Array = c.rollback_stats()
+	ok = check(c.checksum() == local.checksum() and stats[1] == 600 and stats[2] == 600 and stats[3] > 0 and stats[5] == 0, "rollback convergence") and ok
+	print("ROLLBACK_LAB frame=%d corrections=%d replayed=%d pending=%d" % [stats[1],stats[3],stats[4],stats[5]])
+	c.reset()
+	ok = check(c.rollback_stats()[0] == 1 and c.rollback_stats()[1] == 0, "latency reset") and ok
+	c.set_latency_lab(false)
+	ok = check(not c.step(-1,0) and c.rollback_stats()[1] == 0, "invalid input rejection") and ok
 	# Load the actual scene and drive the native simulation via its physics callback.
 	var scene: Node = load("res://lab.tscn").instantiate()
 	root.add_child.call_deferred(scene)
