@@ -66,7 +66,7 @@ pub fn dodge_active(action:Move,age:u8)->bool {
     action==Move::Dodge && (2..=6).contains(&age)
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MoveData {
     pub active: u8,
     pub total: u8,
@@ -78,14 +78,7 @@ pub struct MoveData {
 }
 impl Move {
     pub fn data(self) -> Option<MoveData> {
-        match self {
-            Self::Light => Some(MoveData { active:4,total:12,damage:80,range:120,hitstun:10,blockstun:6,level:Level::Mid }),
-            Self::Heavy => Some(MoveData { active:7,total:24,damage:140,range:145,hitstun:18,blockstun:10,level:Level::Overhead }),
-            Self::Low => Some(MoveData { active:5,total:18,damage:65,range:105,hitstun:12,blockstun:7,level:Level::Low }),
-            Self::Sweep => Some(MoveData { active:8,total:19,damage:90,range:110,hitstun:KNOCKDOWN_TICKS,blockstun:10,level:Level::Low }),
-            Self::GroundStrike => Some(MoveData { active:4,total:18,damage:GROUND_DAMAGE,range:105,hitstun:0,blockstun:0,level:Level::Grounded }),
-            _ => None,
-        }
+        crate::moveset::Moveset::default().data(self)
     }
     pub fn total(self) -> u8 {
         match self { Self::Parry=>18,Self::Throw=>THROW_TOTAL,Self::Dodge=>DODGE_TOTAL,_=>self.data().map_or(0,|d|d.total) }
@@ -94,13 +87,16 @@ impl Move {
 
 /// Phase index for the HUD. Parry ages 1–4 are active.
 pub fn phase(action:Move,age:u8,stun:Stun,stun_left:u8) -> u8 {
+    phase_with_data(action,age,stun,stun_left,action.data())
+}
+pub fn phase_with_data(action:Move,age:u8,stun:Stun,stun_left:u8,data:Option<MoveData>) -> u8 {
     if stun_left>0 {
         return match stun { Stun::Hit=>4,Stun::Block=>5,Stun::Parried=>6,Stun::Grabbed=>7,Stun::Knockdown=>8,Stun::Wakeup=>9,Stun::ThrowRecovery=>10,Stun::ThrowBreak=>11,Stun::EscapeStartup=>12,Stun::EscapeRecovery=>13,Stun::EscapeRecoil=>14,Stun::None=>0 };
     }
     if action==Move::Parry { return if age<=4 { 2 } else { 3 }; }
     if action==Move::Throw { return if age<THROW_ACTIVE {1}else if age==THROW_ACTIVE {2}else{3}; }
     if action==Move::Dodge { return if age<2 {1}else if age<=6 {2}else{3}; }
-    match action.data() {
+    match data {
         Some(data)=>if age<data.active { 1 } else if age==data.active { 2 } else { 3 },
         None=>0,
     }
@@ -862,6 +858,6 @@ mod tests {
         assert_eq!(lab.peer().state(),truth);
         let replay=Replay::from_inputs(trace).unwrap();
         assert_eq!(Replay::decode(&replay.encode()).unwrap().state_at(replay.len()).unwrap(),truth);
-        assert_eq!(truth.canonical_bytes()[0],7);
+        assert_eq!(truth.canonical_bytes()[0],8);
     }
 }
