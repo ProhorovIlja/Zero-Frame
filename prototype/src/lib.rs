@@ -1,5 +1,7 @@
 //! Experimental deterministic 60 Hz simulation. Values are placeholders.
 pub mod combat;
+pub mod movement;
+use movement::Motion;
 use combat::{Move, Stun, ResultKind, Level};
 pub const LEFT: u8 = 1;
 pub const RIGHT: u8 = 2;
@@ -18,10 +20,11 @@ pub struct Fighter {
     // Damage taken during the latest hit sequence, for the training display.
     pub combo_hits: u8, pub combo_damage: u16,
     pub buffered: Move, pub buffer_left: u8, pub buffer_cancel: bool,
+    pub motion: Motion,
 }
 impl Fighter {
     fn start(&mut self, action:Move) {
-        self.clear_buffer(); self.action=action; self.age=1; self.result=ResultKind::None;
+        self.clear_buffer(); self.motion.clear_tap(); self.action=action; self.age=1; self.result=ResultKind::None;
     }
     fn clear_buffer(&mut self) { self.buffered=Move::None; self.buffer_left=0; self.buffer_cancel=false; }
     fn capture(&mut self, requested:Move, bits:u8, during_stop:bool) {
@@ -39,7 +42,7 @@ impl Fighter {
     }
     fn clear_action(&mut self) { self.action=Move::None; self.age=0; }
     fn apply_stun(&mut self, kind:Stun, duration:u8) {
-        self.clear_action(); self.clear_buffer(); self.stun=kind; self.stun_left=duration;
+        self.clear_action(); self.clear_buffer(); self.motion.interrupt(); self.stun=kind; self.stun_left=duration;
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,15 +52,15 @@ pub struct State { pub tick:u32,pub remaining:u32,pub fighters:[Fighter;2],pub t
 impl Default for State {
     fn default() -> Self {
         let f = Fighter { x:-100,y:0,vy:0,health:1000,age:0,facing:1,previous:0,
-            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0,buffered:Move::None,buffer_left:0,buffer_cancel:false };
+            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0,buffered:Move::None,buffer_left:0,buffer_cancel:false,motion:Motion::default() };
         Self { tick:0,remaining:ROUND_TICKS,fighters:[f,Fighter { x:100,facing:-1,..f }],throw_hold:None,hitstop:0 }
     }
 }
 impl State {
     pub fn reset(&mut self) { *self = Self::default(); }
-    /// Canonical encoding v4 includes all combat state, independent of struct padding.
+    /// Canonical encoding v5 includes all combat state, independent of struct padding.
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        let mut b=vec![4];
+        let mut b=vec![5];
         b.extend(self.tick.to_le_bytes()); b.extend(self.remaining.to_le_bytes());
         b.push(self.hitstop);
         b.extend(self.throw_hold.map_or([0,0,0],|h|[1,h.attacker,h.remaining]));
@@ -67,6 +70,7 @@ impl State {
             b.extend([f.age,f.facing as u8,f.previous,f.action as u8,f.stun as u8,f.stun_left,f.result as u8,f.combo_hits]);
             b.extend(f.combo_damage.to_le_bytes());
             b.extend([f.buffered as u8,f.buffer_left,u8::from(f.buffer_cancel)]);
+            b.extend(f.motion.canonical());
         }
         b
     }
@@ -93,8 +97,10 @@ impl State {
             return;
         }
         let old=self.fighters;
-        for (f,bits) in self.fighters.iter_mut().zip(input) {
-            let requested=combat::requested(bits,f.previous,f.y==0);
+        let mut dashing=[false;2];
+        for (i,(f,bits)) in self.fighters.iter_mut().zip(input).enumerate() {
+            let grounded=f.y==0;
+            let requested=combat::requested(bits,f.previous,grounded);
             // Preserve a fresh strike edge, even if this tick is locked.
             f.capture(requested,bits,false);
             let queued=if f.buffer_left>0 && (f.y==0 || f.buffered==Move::Light) {f.buffered}else{Move::None};
@@ -106,23 +112,38 @@ impl State {
                     if f.stun==Stun::Knockdown { f.stun=Stun::Wakeup; f.stun_left=combat::WAKEUP_TICKS; }
                     else { f.stun=Stun::None; }
                 }
+            } else if f.motion.dash_left>0 {
+                dashing[i]=true;
+                f.motion.dash_tick();
             } else if f.action!=Move::None {
+                if grounded {f.motion.vx=0;}
                 // One hit-confirm-only cancel, from Light into Heavy or Low.
                 if f.action==Move::Light && f.result==ResultKind::Hit && (4..=6).contains(&f.age) &&
                     matches!(queued,Move::Heavy | Move::Low) && (requested==queued || f.buffer_cancel) {
                     f.start(queued);
                 } else { f.age+=1; }
             } else {
-                if bits & (GUARD|CROUCH)==0 {
-                    let dx=i32::from(bits&RIGHT!=0)-i32::from(bits&LEFT!=0);
-                    f.x=(f.x+dx*8).clamp(-1000,1000);
+                let jump=grounded && bits&(GUARD|CROUCH)==0 && bits & !f.previous & JUMP!=0;
+                // A fresh attack or jump wins over a dash command. Running
+                // out a dash is committed; buffered strikes can follow it.
+                if requested==Move::None && queued==Move::None && !jump &&
+                    f.motion.try_dash(bits,f.previous,grounded,f.facing) {
+                    dashing[i]=true;
+                    f.motion.dash_tick();
+                } else {
+                    f.motion.steer(bits,grounded);
+                    if requested!=Move::None { f.start(requested); }
+                    else if queued!=Move::None { f.start(queued); }
+                    else if jump { f.vy=24; f.motion.clear_tap(); }
                 }
-                if requested!=Move::None { f.start(requested); }
-                else if queued!=Move::None { f.start(queued); }
-                else if f.y==0 && bits & (GUARD|CROUCH)==0 && bits&JUMP!=0 && f.previous&JUMP==0 { f.vy=24; }
             }
+            let target=f.x+f.motion.vx;
+            f.x=target.clamp(-1000,1000);
+            if target!=f.x {f.motion.vx=0;}
             f.y=(f.y+f.vy).max(0);
             f.vy=if f.y==0 {0}else{f.vy-2};
+            if !grounded && f.y==0 {f.motion.landed();}
+            f.motion.age_tap();
             f.previous=bits;
             f.age_buffer();
         }
@@ -149,7 +170,7 @@ impl State {
             let locked=old[1-i].stun_left>0 && old[1-i].stun!=Stun::Block;
             let result=if combat::dodge_active(b.action,b.age) { ResultKind::Dodged } else if b.action==Move::Parry && b.age<=4 && b.y==0 {
                 ResultKind::Parried
-            } else if !locked && b.action==Move::None && b.y==0 && input[1-i]&GUARD!=0 &&
+            } else if !locked && !dashing[1-i] && b.action==Move::None && b.y==0 && input[1-i]&GUARD!=0 &&
                 combat::blocks(data.level,input[1-i]&CROUCH!=0) {
                 ResultKind::Blocked
             } else {ResultKind::Hit};
@@ -247,7 +268,7 @@ impl State {
         self.tick+=1; self.remaining-=1;
         if self.remaining==0 || self.fighters.iter().any(|f| f.health==0) {
             self.hitstop=0;
-            for f in &mut self.fighters { f.clear_buffer(); }
+            for f in &mut self.fighters { f.clear_buffer(); f.motion.interrupt(); }
         }
         if self.remaining==0 && self.throw_hold.take().is_some() {
             // Unresolved grabs do not deal damage after the match timer expires.
