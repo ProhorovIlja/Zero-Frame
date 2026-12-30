@@ -1,18 +1,19 @@
 //! Versioned deterministic input replays. Includes both validated strike loadouts.
-use crate::{State, ROUND_TICKS,moveset::{self,Moveset}};
+use crate::{State, ROUND_TICKS,moveset::{self,Moveset},controls::{self,Style}};
 const MAGIC: &[u8;4] = b"ZFRP";
-const FORMAT: u16 = 2;
+const FORMAT: u16 = 3;
 // Bump on incompatible simulation or default-state changes (not transport changes).
-const COMBAT_REVISION: u16 = 11;
-const HEADER: usize = 28 + moveset::SLOT_COUNT*2;
+const COMBAT_REVISION: u16 = 12;
+const STYLE_OFFSET:usize=28+moveset::SLOT_COUNT*2;
+const HEADER:usize=STYLE_OFFSET+2;
 pub const MAX_FRAMES: usize = ROUND_TICKS as usize;
 pub const MAX_BYTES: usize = HEADER + MAX_FRAMES*2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Error { Length, Magic, Version, Input, RoundEnded, Checksum, Position, Moveset }
+pub enum Error { Length, Magic, Version, Input, RoundEnded, Checksum, Position, Moveset, Style }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Replay { inputs: Vec<[u8;2]>, final_checksum: u64, movesets:[Moveset;2] }
+pub struct Replay { inputs: Vec<[u8;2]>, final_checksum: u64, movesets:[Moveset;2],styles:[Style;2] }
 
 fn trace_checksum(inputs: &[[u8;2]]) -> u64 {
     inputs.iter().flatten().fold(0xcbf29ce484222325u64, |h,&b| (h^u64::from(b)).wrapping_mul(0x100000001b3))
@@ -21,25 +22,27 @@ impl Replay {
     pub fn from_inputs(inputs: Vec<[u8;2]>) -> Result<Self,Error> {
         Self::with_movesets(inputs,[Moveset::default();2])
     }
-    pub fn with_movesets(inputs:Vec<[u8;2]>,movesets:[Moveset;2])->Result<Self,Error>{
+    pub fn with_movesets(inputs:Vec<[u8;2]>,movesets:[Moveset;2])->Result<Self,Error>{Self::with_config(inputs,movesets,[Style::Classic;2])}
+    pub fn with_config(inputs:Vec<[u8;2]>,movesets:[Moveset;2],styles:[Style;2])->Result<Self,Error>{
         if inputs.is_empty() || inputs.len()>MAX_FRAMES { return Err(Error::Length); }
-        let mut state=State::with_movesets(movesets);
+        let mut state=State::with_config(movesets,styles);
         for &bits in &inputs {
-            if bits.iter().any(|&v| v>crate::INPUT_MASK) { return Err(Error::Input); }
+            if !state.accepts(bits) { return Err(Error::Input); }
             let tick=state.tick;
             state.step(bits);
             if state.tick==tick { return Err(Error::RoundEnded); }
         }
-        Ok(Self { inputs,final_checksum:state.checksum(),movesets })
+        Ok(Self { inputs,final_checksum:state.checksum(),movesets,styles })
     }
     pub fn movesets(&self)->[Moveset;2] {self.movesets}
+    pub fn styles(&self)->[Style;2]{self.styles}
     pub fn inputs(&self) -> &[[u8;2]] { &self.inputs }
     pub fn len(&self) -> usize { self.inputs.len() }
     pub fn is_empty(&self) -> bool { self.inputs.is_empty() }
     pub fn final_checksum(&self) -> u64 { self.final_checksum }
     pub fn state_at(&self, frame:usize) -> Result<State,Error> {
         if frame>self.len() { return Err(Error::Position); }
-        let mut state=State::with_movesets(self.movesets);
+        let mut state=State::with_config(self.movesets,self.styles);
         for &input in &self.inputs[..frame] { state.step(input); }
         Ok(state)
     }
@@ -49,6 +52,7 @@ impl Replay {
         bytes.extend((self.len() as u32).to_le_bytes());
         bytes.extend(self.final_checksum.to_le_bytes()); bytes.extend(trace_checksum(&self.inputs).to_le_bytes());
         bytes.extend(moveset::encode_pair(self.movesets));
+        bytes.extend(self.styles.map(|s|s as u8));
         for bits in &self.inputs { bytes.extend(bits); }
         bytes
     }
@@ -60,8 +64,9 @@ impl Replay {
         let count=u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
         if count==0 || count>MAX_FRAMES || bytes.len()!=HEADER+2*count { return Err(Error::Length); }
         let inputs=bytes[HEADER..].chunks_exact(2).map(|p| [p[0],p[1]]).collect::<Vec<_>>();
-        let pair=moveset::decode_pair(&bytes[28..HEADER]).map_err(|_|Error::Moveset)?;
-        let replay=Self::with_movesets(inputs,pair)?;
+        let pair=moveset::decode_pair(&bytes[28..STYLE_OFFSET]).map_err(|_|Error::Moveset)?;
+        let styles=controls::decode_pair(&bytes[STYLE_OFFSET..HEADER]).ok_or(Error::Style)?;
+        let replay=Self::with_config(inputs,pair,styles)?;
         if replay.final_checksum!=u64::from_le_bytes(bytes[12..20].try_into().unwrap()) ||
             trace_checksum(&replay.inputs)!=u64::from_le_bytes(bytes[20..28].try_into().unwrap()) { return Err(Error::Checksum); }
         Ok(replay)
