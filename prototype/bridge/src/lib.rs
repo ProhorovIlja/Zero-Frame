@@ -203,6 +203,20 @@ impl CombatBridge {
         PackedInt32Array::from(data.as_slice())
     }
 
+    // Four stable presentation lanes: kind, elapsed session ticks, x, y,
+    // facing, lifespan. Inactive lane kind 0, age 0.
+    #[func]
+    fn impact_data(&self)->PackedInt32Array {
+        let state=self.mode.state();
+        let mut data=[0i32;zero_frame_core::effects::COUNT*6];
+        for (i,event) in state.impacts.iter().copied().enumerate(){
+            if let Some(age)=event.age(state.tick){
+                data[i*6..i*6+6].copy_from_slice(&[event.kind as i32,age as i32,event.x,event.y,i32::from(event.facing),zero_frame_core::effects::LIFETIME as i32]);
+            }
+        }
+        PackedInt32Array::from(data.as_slice())
+    }
+
     // Records: player, kind (0 hurt, 1 live strike, 2 spent strike), left, bottom, right, top.
     // These are current simulation volumes, not a historical contact trace.
     #[func]
