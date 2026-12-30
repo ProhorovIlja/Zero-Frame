@@ -23,6 +23,19 @@ pub const THROW_BREAK_RECOVERY: u8 = 10;
 pub const KNOCKDOWN_TICKS: u8 = 18;
 pub const WAKEUP_TICKS: u8 = 6;
 pub const DODGE_TOTAL: u8 = 16;
+// The slot survives five unfrozen ticks, including the capture tick.
+pub const BUFFER_TICKS: u8 = 5;
+pub const BLOCKSTOP_TICKS: u8 = 2;
+pub const PARRYSTOP_TICKS: u8 = 3;
+
+pub fn impact_stop(action:Move,result:ResultKind)->u8 {
+    match result {
+        ResultKind::Hit=>match action { Move::Heavy=>5,Move::Low=>4,_=>3 },
+        ResultKind::Blocked=>BLOCKSTOP_TICKS,
+        ResultKind::Parried=>PARRYSTOP_TICKS,
+        _=>0,
+    }
+}
 
 pub fn throw_edge(bits:u8,previous:u8)->bool {
     use crate::{GUARD,HEAVY};
@@ -182,6 +195,8 @@ mod tests {
         let mut s=strike(ATTACK,0);
         let x=s.fighters[1].x;
         s.step([HEAVY,RIGHT|ATTACK|JUMP]);
+        for _ in 1..3 {s.step([0,0]);}
+        s.step([0,0]);
         assert_eq!(s.fighters[0].action,Move::Heavy);
         assert_eq!(s.fighters[1].x,x);
         assert_eq!(s.fighters[1].y,0);
@@ -206,6 +221,154 @@ mod tests {
         let mut whiff=State::default(); whiff.step([ATTACK,0]);
         for _ in 0..3 {whiff.step([0,0]);}
         whiff.step([HEAVY,0]); assert_eq!(whiff.fighters[0].action,Move::Light);
+    }
+    #[test]
+    fn impact_freezes_both_without_recontact_and_round_clock_runs() {
+        for (command,m,stop) in [(ATTACK,Move::Light,3),(HEAVY,Move::Heavy,5),(ATTACK|CROUCH,Move::Low,4)] {
+            let mut s=strike(command,0);
+            let d=m.data().unwrap();
+            assert_eq!(s.hitstop,stop);
+            for remaining in (0..stop).rev() {
+                let old=s;
+                s.step([RIGHT,LEFT]);
+                assert_eq!(s.hitstop,remaining);
+                assert_eq!(s.tick,old.tick+1);
+                assert_eq!(s.remaining,old.remaining-1);
+                for i in 0..2 {
+                    assert_eq!((s.fighters[i].x,s.fighters[i].y,s.fighters[i].vy,s.fighters[i].age,s.fighters[i].stun_left,s.fighters[i].health),
+                        (old.fighters[i].x,old.fighters[i].y,old.fighters[i].vy,old.fighters[i].age,old.fighters[i].stun_left,old.fighters[i].health));
+                }
+            }
+            s.step([0,0]);
+            assert_eq!(s.fighters[0].age,d.active+1);
+            assert_eq!(s.fighters[1].stun_left,d.hitstun-1);
+            assert_eq!(s.fighters[1].health,1000-d.damage);
+        }
+        let mut s=close(); s.step([ATTACK,ATTACK]);
+        for _ in 1..4 {s.step([0,0]);}
+        assert_eq!(s.hitstop,3); assert_eq!(s.fighters.map(|f| f.health),[920,920]);
+    }
+    #[test]
+    fn block_parry_and_whiff_stop_rules() {
+        assert_eq!(strike(ATTACK,GUARD).hitstop,BLOCKSTOP_TICKS);
+        let mut s=close(); s.step([ATTACK,0]); s.step([0,0]); s.step([0,GUARD|ATTACK]); s.step([0,0]);
+        assert_eq!(s.hitstop,PARRYSTOP_TICKS);
+        let mut s=State::default(); s.step([ATTACK,0]);
+        for _ in 1..4 {s.step([0,0]);}
+        assert_eq!(s.hitstop,0);
+    }
+    #[test]
+    fn hitstop_buffers_cancel_without_extending_active_or_stun() {
+        let mut s=strike(ATTACK,0);
+        s.step([HEAVY,0]); assert_eq!(s.fighters[0].buffered,Move::Heavy);
+        assert!(s.fighters[0].buffer_cancel);
+        for _ in 0..2 {s.step([0,0]);}
+        assert_eq!(s.fighters[0].buffer_left,BUFFER_TICKS);
+        s.step([0,0]);
+        assert_eq!(s.fighters[0].action,Move::Heavy);
+        assert_eq!(s.fighters[0].buffer_left,0);
+        for _ in 1..7 {s.step([0,0]);}
+        assert_eq!(s.fighters[1].health,801);
+        assert_eq!(s.fighters[1].combo_hits,2);
+    }
+    #[test]
+    fn early_press_or_blockstop_cannot_auto_confirm_cancel() {
+        let mut s=close(); s.step([ATTACK,0]);s.step([HEAVY,0]);s.step([0,0]);s.step([0,0]);
+        assert_eq!(s.hitstop,3);
+        for _ in 0..4 {s.step([0,0]);}
+        assert_eq!(s.fighters[0].action,Move::Light);
+        let mut s=strike(ATTACK,GUARD);
+        s.step([HEAVY,GUARD]); for _ in 0..2 {s.step([0,GUARD]);}
+        assert_eq!(s.fighters[0].action,Move::Light);
+        assert!(!s.fighters[0].buffer_cancel);
+    }
+    #[test]
+    fn late_recovery_buffer_fires_once_and_expired_buffer_does_not() {
+        let mut s=State::default(); s.step([ATTACK,0]);
+        for _ in 1..10 {s.step([0,0]);}
+        s.step([HEAVY,0]); assert_eq!(s.fighters[0].buffered,Move::Heavy);
+        s.step([HEAVY,0]);s.step([HEAVY,0]);
+        assert_eq!(s.fighters[0].action,Move::Heavy); assert_eq!(s.fighters[0].age,1);
+        for _ in 0..30 {s.step([HEAVY,0]);}
+        assert_eq!(s.fighters[0].action,Move::None);
+        let mut s=State::default(); s.step([ATTACK,0]); s.step([HEAVY,0]);
+        for _ in 0..15 {s.step([HEAVY,0]);}
+        assert_eq!(s.fighters[0].action,Move::None);
+        assert_eq!(s.fighters[0].buffer_left,0);
+    }
+    #[test]
+    fn newest_strike_replaces_previous_and_guard_clears_slot() {
+        let mut s=State::default(); s.step([ATTACK,0]);
+        for _ in 1..9 {s.step([0,0]);}
+        s.step([HEAVY,0]); s.step([ATTACK|CROUCH,0]);
+        assert_eq!(s.fighters[0].buffered,Move::Low);
+        s.step([GUARD,0]); s.step([0,0]);
+        assert_eq!(s.fighters[0].action,Move::None);
+        assert_eq!(s.fighters[0].buffer_left,0);
+    }
+    #[test]
+    fn late_stun_buffer_executes_but_airborne_heavy_waits_for_ground() {
+        let mut s=State::default();
+        s.fighters[0].stun=Stun::Block;s.fighters[0].stun_left=2;
+        s.step([HEAVY,0]);s.step([0,0]);s.step([0,0]);
+        assert_eq!(s.fighters[0].action,Move::Heavy);
+        let mut s=State::default(); s.fighters[0].stun=Stun::Hit;s.fighters[0].stun_left=1;
+        s.fighters[0].buffered=Move::Heavy;s.fighters[0].buffer_left=3;
+        s.fighters[0].y=30;s.fighters[0].vy=1;
+        for _ in 0..4 {s.step([0,0]);}
+        assert_eq!(s.fighters[0].action,Move::None);
+        assert_eq!(s.fighters[0].buffer_left,0);
+    }
+    #[test]
+    fn late_hitstop_input_correction_preserves_full_state() {
+        use crate::rollback::Session;
+        let s=close();let mut predicted=Session::new(s,32);let mut truth=Session::new(s,32);
+        for f in 0..20 {
+            let a=if f==0 {ATTACK}else{0};
+            predicted.advance([a,0]).unwrap();
+            truth.advance([if f==5 {HEAVY}else{a},0]).unwrap();
+        }
+        assert_ne!(predicted.state(),truth.state());
+        predicted.correct(5,[HEAVY,0]).unwrap();
+        assert_eq!(predicted.state(),truth.state());
+        assert_eq!(truth.state().fighters[1].health,801);
+    }
+    #[test]
+    fn simultaneous_different_impacts_use_max_stop_and_air_motion_freezes() {
+        let mut s=close();s.step([HEAVY,0]);
+        for _ in 0..2 {s.step([0,0]);}
+        s.step([0,ATTACK]);
+        for _ in 1..4 {s.step([0,0]);}
+        assert_eq!(s.fighters.map(|f| f.health),[920,860]);
+        assert_eq!(s.hitstop,5);
+        let mut s=close();s.fighters[0].y=30;s.fighters[0].vy=1;
+        s.step([ATTACK,0]);for _ in 1..4 {s.step([0,0]);}
+        assert_eq!(s.hitstop,3);
+        let y=s.fighters[0].y;let vy=s.fighters[0].vy;s.step([0,0]);
+        assert_eq!((s.fighters[0].y,s.fighters[0].vy),(y,vy));
+    }
+    #[test]
+    fn replay_seek_inside_hitstop_restores_buffer() {
+        let mut trace=vec![[RIGHT,LEFT];12];
+        trace.push([ATTACK,0]);trace.extend([[0,0];3]);trace.push([HEAVY,0]);
+        trace.extend([[0,0];16]);
+        let replay=Replay::from_inputs(trace).unwrap();
+        let restored=Replay::decode(&replay.encode()).unwrap();
+        let mut state=restored.state_at(17).unwrap();
+        assert_eq!(state.hitstop,2);assert_eq!(state.fighters[0].buffered,Move::Heavy);
+        for &input in &restored.inputs()[17..] {state.step(input);}
+        assert_eq!(state.checksum(),restored.final_checksum());
+        assert_eq!(state.fighters[1].health,801);
+    }
+    #[test]
+    fn clock_expiration_and_ko_clear_hitstop_and_buffer() {
+        let mut s=strike(ATTACK,0);s.remaining=1;
+        s.step([HEAVY,0]);assert_eq!(s.remaining,0);assert_eq!(s.hitstop,0);
+        assert_eq!(s.fighters[0].buffer_left,0);
+        let mut s=close();s.fighters[1].health=80;s.step([ATTACK,0]);
+        for _ in 1..4 {s.step([0,0]);}
+        assert_eq!(s.fighters[1].health,0);assert_eq!(s.hitstop,0);
+        let tick=s.tick;s.step([HEAVY,0]);assert_eq!(s.tick,tick);
     }
     fn grab(defender_input:u8)->State {
         let mut s=close(); s.step([GUARD|HEAVY,defender_input]);
@@ -350,6 +513,6 @@ mod tests {
         assert_eq!(lab.peer().state(),truth);
         let replay=Replay::from_inputs(trace).unwrap();
         assert_eq!(Replay::decode(&replay.encode()).unwrap().state_at(replay.len()).unwrap(),truth);
-        assert_eq!(truth.canonical_bytes()[0],3);
+        assert_eq!(truth.canonical_bytes()[0],4);
     }
 }
