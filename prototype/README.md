@@ -184,3 +184,56 @@ References: [GGRS main loop](https://github.com/gschup/ggrs/blob/main/docs/main-
 [bevy_ggrs desync debugging](https://github.com/gschup/bevy_ggrs/blob/main/docs/debugging-desyncs.md),
 [Rust Instant](https://doc.rust-lang.org/std/time/struct.Instant.html).
 No external code copied. Timing and checkpoint constants remain experimental.
+
+## Local training and replay
+
+Local mode records the actual inputs of both fighters from the default match
+start, up to round end (maximum 5,940 frames). Dummy playback and takeover are
+also recorded as the actual inputs used, so exported branches reproduce exactly.
+No combat rules were changed. Network/latency modes reject these local-only
+tools, and no training input is injected into network matches.
+
+| Key | Action |
+|---|---|
+| F2 | Start/stop a P2 dummy input recording (up to 600 frames, 10 seconds) |
+| F3 | Start/stop loop of the recorded dummy clip, with P1 still controlled |
+| F5 | Save current recording or takeover branch to the single local replay slot |
+| F6 | Play the current recording (or restart an ordinary loaded replay) |
+| F7 / F8 | Take over P1 / P2 during replay; other fighter follows original trace |
+| F9 | Load the saved replay slot and pause |
+| , / . | Seek back/forward 60 frames during ordinary replay; pause at result |
+| Escape / N | Toggle pause / advance one frame while paused |
+| H | Toggle debug center-distance attack/push ranges |
+| R | Reset to live match, keep dummy clip in memory, stop recording/loop |
+| T | Switch latency mode; resets local training state |
+
+The dummy uses recorded absolute left/right input, not a facing-relative AI or
+reactive script; its recording is in memory only. Takeover branches stop at the
+source end or an earlier round end, and can be saved separately before resetting.
+Save the original first if needed. Frame display reports the actual input mask
+and current attack phase (startup 1–3, active 4, recovery 5–12); no frame advantage
+or per-limb hitboxes are implemented yet. Debug range overlays represent the
+existing center-distance tests, not animated geometry.
+
+Replay format `ZFRP` v1, combat revision 1: a fixed little-endian 28-byte header
+and two input bytes per frame, capped at 11,908 bytes. Length, magic/version,
+input masks, no frames after round end, trace and final diagnostic checksums are
+validated before replacing live state. The file contains no executable scripts,
+assets or personal data. Checksums are diagnostics, not signatures. F5 explicitly
+overwrites `user://zero_frame_last.zfr`; there is no replay browser, atomic
+save, multi-slot system or online replay capture yet. A malformed load leaves
+current match state unchanged. Future incompatible combat changes must bump
+the replay combat revision.
+
+The native smoke test verifies save/load using a unique temporary user file,
+cleans up that file, compares replay and takeover checksums, and checks dummy
+looping against an independent local trace. No real user save is modified.
+
+Research: [Ikemen GO replay API](https://github.com/ikemen-engine/ikemen-go/wiki/Lua),
+[Ikemen GO dummy module](https://github.com/saintjr2004/Ikemen-GO-RecordReplay),
+[Godot persistent data path](https://docs.godotengine.org/en/stable/tutorials/io/data_paths.html).
+No external code copied. For upcoming licensed 3D presentation, investigate the
+free subsets of [Quaternius Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html)
+and [UAL2](https://quaternius.com/packs/universalanimationlibrary2.html) (CC0);
+the full animation libraries are not necessarily free. Neither has been
+downloaded, inspected at file level or integrated in this milestone.
