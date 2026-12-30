@@ -4,6 +4,7 @@ pub mod movement;
 pub mod moveset;
 pub mod geometry;
 pub mod commands;
+pub mod controls;
 use moveset::Moveset;
 use movement::Motion;
 use combat::{Move, Stun, ResultKind, Level};
@@ -14,7 +15,8 @@ pub const JUMP: u8 = 8;
 pub const GUARD: u8 = 16;
 pub const HEAVY: u8 = 32;
 pub const CROUCH: u8 = 64;
-pub const INPUT_MASK: u8 = LEFT | RIGHT | ATTACK | JUMP | GUARD | HEAVY | CROUCH;
+pub const SPECIAL:u8=128;
+pub const INPUT_MASK:u8=u8::MAX;
 pub const ROUND_TICKS: u32 = 99 * 60;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fighter {
@@ -32,23 +34,32 @@ pub struct Fighter {
     // Age of first resolved contact; zero means this strike can still connect.
     pub contact_age:u8,
     pub command:commands::Command,
+    pub style:controls::Style,
+    pub action_shortcut:bool, pub buffer_shortcut:bool,
 }
 impl Fighter {
     pub fn move_data(&self)->Option<combat::MoveData> {self.moveset.data(self.action)}
     pub fn move_total(&self)->u8 {self.move_data().map_or_else(||self.action.total(),|d|d.total)}
     pub fn phase(&self)->u8 {combat::phase_with_data(self.action,self.age,self.stun,self.stun_left,self.move_data())}
-    fn start(&mut self, action:Move) {
-        self.clear_buffer(); self.motion.clear_tap(); self.command.clear(); self.action=action; self.age=1; self.contact_age=0; self.result=ResultKind::None;
+    fn start(&mut self, action:Move, shortcut:bool) {
+        self.clear_buffer(); self.motion.clear_tap(); self.command.clear(); self.action=action; self.action_shortcut=shortcut; self.age=1; self.contact_age=0; self.result=ResultKind::None;
     }
-    fn clear_buffer(&mut self) { self.buffered=Move::None; self.buffer_left=0; self.buffer_cancel=false; }
-    fn requested(&mut self,bits:u8)->Move {
-        self.command.sample(bits,self.previous,self.y==0,self.facing)
-            .unwrap_or_else(||combat::requested(bits,self.previous,self.y==0))
+    fn clear_buffer(&mut self) { self.buffered=Move::None; self.buffer_left=0; self.buffer_cancel=false; self.buffer_shortcut=false; }
+    fn requested(&mut self,bits:u8)->(Move,bool) {
+        if bits&SPECIAL!=0 {
+            self.command.clear();
+            if self.style==controls::Style::Modern {
+                if let Some(action)=controls::shortcut(bits,self.previous,self.y==0,self.facing) {return (action,true);}
+            }
+            return (combat::requested(bits,self.previous,self.y==0),false);
+        }
+        (self.command.sample(bits,self.previous,self.y==0,self.facing)
+            .unwrap_or_else(||combat::requested(bits,self.previous,self.y==0)),false)
     }
-    fn capture(&mut self, requested:Move, bits:u8, during_stop:bool) {
+    fn capture(&mut self, requested:Move, shortcut:bool, bits:u8, during_stop:bool) {
         if bits&GUARD!=0 { self.clear_buffer(); }
         if requested.data().is_some() {
-            self.buffered=requested; self.buffer_left=combat::BUFFER_TICKS;
+            self.buffered=requested; self.buffer_shortcut=shortcut; self.buffer_left=combat::BUFFER_TICKS;
             self.buffer_cancel=during_stop && self.action==Move::Light && self.result==ResultKind::Hit;
         } else if requested!=Move::None || (bits & !self.previous & JUMP!=0) {
             self.clear_buffer();
@@ -58,7 +69,7 @@ impl Fighter {
         if self.buffer_left>0 { self.buffer_left-=1; }
         if self.buffer_left==0 { self.clear_buffer(); }
     }
-    fn clear_action(&mut self) { self.action=Move::None; self.age=0; self.contact_age=0; }
+    fn clear_action(&mut self) { self.action=Move::None; self.action_shortcut=false; self.age=0; self.contact_age=0; }
     pub fn escape_ready(&self)->bool {
         self.health>0 && self.escape_available && self.stun==Stun::Hit && self.stun_left>=combat::ESCAPE_MIN_STUN &&
             self.combo_hits>=combat::ESCAPE_MIN_HITS
@@ -84,19 +95,22 @@ pub struct State { pub tick:u32,pub remaining:u32,pub fighters:[Fighter;2],pub t
 impl Default for State {
     fn default() -> Self {
         let f = Fighter { x:-100,y:0,vy:0,health:1000,age:0,facing:1,previous:0,
-            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0,buffered:Move::None,buffer_left:0,buffer_cancel:false,motion:Motion::default(),ground_hit:false,rise_dir:0,escape_available:true,escape_queued:false,moveset:Moveset::default(),crouched:false,contact_age:0,command:commands::Command::default() };
+            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0,buffered:Move::None,buffer_left:0,buffer_cancel:false,motion:Motion::default(),ground_hit:false,rise_dir:0,escape_available:true,escape_queued:false,moveset:Moveset::default(),crouched:false,contact_age:0,command:commands::Command::default(),style:controls::Style::Classic,action_shortcut:false,buffer_shortcut:false };
         Self { tick:0,remaining:ROUND_TICKS,fighters:[f,Fighter { x:100,facing:-1,..f }],throw_hold:None,hitstop:0 }
     }
 }
 impl State {
-    pub fn with_movesets(pair:[Moveset;2])->Self {
-        let mut s=Self::default();s.fighters[0].moveset=pair[0];s.fighters[1].moveset=pair[1];s
+    pub fn with_movesets(pair:[Moveset;2])->Self {Self::with_config(pair,[controls::Style::Classic;2])}
+    pub fn with_config(pair:[Moveset;2],styles:[controls::Style;2])->Self {
+        let mut s=Self::default();for i in 0..2 {s.fighters[i].moveset=pair[i];s.fighters[i].style=styles[i];}s
     }
     pub fn movesets(&self)->[Moveset;2] {self.fighters.map(|f| f.moveset)}
-    pub fn reset(&mut self) { *self = Self::with_movesets(self.movesets()); }
-    /// Canonical encoding v11 includes all combat state, independent of struct padding.
+    pub fn styles(&self)->[controls::Style;2] {self.fighters.map(|f| f.style)}
+    pub fn accepts(&self,input:[u8;2])->bool {self.fighters.iter().zip(input).all(|(f,b)|f.style.accepts(b))}
+    pub fn reset(&mut self) { *self = Self::with_config(self.movesets(),self.styles()); }
+    /// Canonical encoding v12 includes all combat state, independent of struct padding.
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        let mut b=vec![11];
+        let mut b=vec![12];
         b.extend(self.tick.to_le_bytes()); b.extend(self.remaining.to_le_bytes());
         b.push(self.hitstop);
         b.extend(self.throw_hold.map_or([0,0,0],|h|[1,h.attacker,h.remaining]));
@@ -111,6 +125,7 @@ impl State {
             b.extend(f.moveset.ids());
             b.extend([u8::from(f.crouched),f.contact_age]);
             b.extend(f.command.canonical());
+            b.extend([f.style as u8,u8::from(f.action_shortcut),u8::from(f.buffer_shortcut)]);
         }
         b
     }
@@ -120,11 +135,11 @@ impl State {
     }
     pub fn step(&mut self,input:[u8;2]) {
         if self.remaining==0 || self.fighters.iter().any(|f| f.health==0) { return; }
-        let input=input.map(|b|b&INPUT_MASK);
+        let input:[u8;2]=std::array::from_fn(|i|input[i]&self.fighters[i].style.mask());
         if self.hitstop>0 {
             for (f,bits) in self.fighters.iter_mut().zip(input) {
-                let requested=f.requested(bits);
-                f.capture(requested,bits,true);
+                let (requested,shortcut)=f.requested(bits);
+                f.capture(requested,shortcut,bits,true);
                 if f.escape_ready() && combat::escape_edge(bits,f.previous) {f.escape_queued=true;}
                 f.previous=bits;
             }
@@ -142,9 +157,10 @@ impl State {
         let mut pulsing=[false;2];
         for (i,(f,bits)) in self.fighters.iter_mut().zip(input).enumerate() {
             let grounded=f.y==0;
-            let requested=f.requested(bits);
+            let (requested,shortcut)=f.requested(bits);
             // Preserve a fresh strike edge, even if this tick is locked.
-            f.capture(requested,bits,false);
+            f.capture(requested,shortcut,bits,false);
+            let queued_shortcut=f.buffer_shortcut;
             let queued=if f.buffer_left>0 && (f.y==0 || f.buffered==Move::Light) {f.buffered}else{Move::None};
             // The tick after the declared final age is immediately actionable.
             if f.stun_left==0 && f.action!=Move::None && f.age>=f.move_total() { f.clear_action(); }
@@ -178,7 +194,7 @@ impl State {
                 let can_confirm=f.contact_age!=0 && (f.contact_age..=f.contact_age.saturating_add(2)).contains(&f.age);
                 if f.action==Move::Light && f.result==ResultKind::Hit && can_confirm &&
                     matches!(queued,Move::Heavy | Move::Low | Move::ArcDrive | Move::ReturnKick) && (requested==queued || f.buffer_cancel) {
-                    f.start(queued);
+                    f.start(queued,queued_shortcut);
                 } else { f.age+=1; }
             } else {
                 let jump=grounded && bits&(GUARD|CROUCH)==0 && bits & !f.previous & JUMP!=0;
@@ -190,8 +206,8 @@ impl State {
                     f.motion.dash_tick();
                 } else {
                     f.motion.steer(bits,grounded);
-                    if requested!=Move::None { f.start(requested); }
-                    else if queued!=Move::None { f.start(queued); }
+                    if requested!=Move::None { f.start(requested,shortcut); }
+                    else if queued!=Move::None { f.start(queued,queued_shortcut); }
                     else if jump { f.vy=24; f.motion.clear_tap(); }
                 }
             }
@@ -226,7 +242,8 @@ impl State {
         let mut contacts=[None;2];
         for i in 0..2 {
             let a=current[i]; let b=current[1-i];
-            let Some(data)=a.move_data() else {continue};
+            let Some(mut data)=a.move_data() else {continue};
+            data.damage=controls::damage(data.damage,a.action_shortcut);
             if a.contact_age!=0 || !geometry::strike_overlaps(&a,&b) {continue;}
             if data.level==Level::Grounded {
                 // Both snapshots must still be downed: a same-tick rise beats
