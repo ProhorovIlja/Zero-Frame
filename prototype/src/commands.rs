@@ -48,8 +48,8 @@ impl Command {
         };
         if buttons==0 {return None;}
         let result=match (self.stage,buttons) {
-            (Stage::Forward,HEAVY) if previous&HEAVY==0=>Some(Move::ArcDrive),
-            (Stage::Back,ATTACK) if previous&ATTACK==0=>Some(Move::ReturnKick),
+            (Stage::Forward,HEAVY) if previous&HEAVY==0=>Some(Move::ForwardSpecial),
+            (Stage::Back,ATTACK) if previous&ATTACK==0=>Some(Move::BackSpecial),
             _=>None,
         };
         // Any attack press consumes or cancels an attempt. A second press
@@ -70,7 +70,7 @@ mod tests {
     #[test]
     fn exact_commands_both_sides_and_both_buttons() {
         for (facing,f,b) in [(1,RIGHT,LEFT),(-1,LEFT,RIGHT)] {
-            for (dir,btn,expected) in [(f,HEAVY,Move::ArcDrive),(b,ATTACK,Move::ReturnKick)] {
+            for (dir,btn,expected) in [(f,HEAVY,Move::ForwardSpecial),(b,ATTACK,Move::BackSpecial)] {
                 let (c,r)=run(&[CROUCH,CROUCH|dir,dir|btn,dir|btn,dir,dir|btn],facing);
                 assert_eq!(r,[None,None,Some(expected),None,None,None]);assert_eq!(c,Command::default());
                 assert_eq!(run(&[CROUCH,CROUCH|dir,dir,dir|btn],facing).1[3],Some(expected));
@@ -90,7 +90,7 @@ mod tests {
     #[test]
     fn deadline_is_inclusive_and_held_down_does_not_restart() {
         let mut seq=vec![CROUCH;usize::from(WINDOW)-2];seq.extend([CROUCH|RIGHT,RIGHT|HEAVY]);
-        assert_eq!(run(&seq,1).1.last(),Some(&Some(Move::ArcDrive)));
+        assert_eq!(run(&seq,1).1.last(),Some(&Some(Move::ForwardSpecial)));
         seq.insert(0,CROUCH);assert!(run(&seq,1).1.iter().all(Option::is_none));
         let (c,_)=run(&vec![CROUCH;40],1);assert_eq!(c,Command::default());
     }
@@ -106,7 +106,7 @@ mod tests {
     fn close()->State {let mut s=State::default();s.fighters[0].x=-40;s.fighters[1].x=40;s}
     #[test]
     fn both_command_strikes_have_actual_combat_geometry() {
-        for (dir,button,m,hp) in [(RIGHT,HEAVY,Move::ArcDrive,895),(LEFT,ATTACK,Move::ReturnKick,910)] {
+        for (dir,button,m,hp) in [(RIGHT,HEAVY,Move::ForwardSpecial,895),(LEFT,ATTACK,Move::BackSpecial,910)] {
             let mut s=close();s.step([CROUCH,0]);s.step([CROUCH|dir,0]);s.step([dir|button,0]);
             assert_eq!(s.fighters[0].action,m);assert_eq!(s.fighters[0].command,Command::default());
             let d=s.fighters[0].move_data().unwrap();
@@ -128,9 +128,9 @@ mod tests {
             let mut s=close();s.step([ATTACK,guard]);for _ in 1..4{s.step([0,guard]);}
             s.step([CROUCH,guard]);s.step([CROUCH|RIGHT,guard]);s.step([RIGHT|HEAVY,guard]);
             if guard==0 {
-                assert_eq!(s.fighters[0].buffered,Move::ArcDrive);
+                assert_eq!(s.fighters[0].buffered,Move::ForwardSpecial);
                 assert!(s.fighters[0].buffer_cancel);
-                s.step([0,guard]);assert_eq!(s.fighters[0].action,Move::ArcDrive);
+                s.step([0,guard]);assert_eq!(s.fighters[0].action,Move::ForwardSpecial);
             } else {
                 assert_eq!(s.fighters[0].action,Move::Light);
                 assert!(!s.fighters[0].buffer_cancel);
@@ -138,14 +138,14 @@ mod tests {
         }
     }
     #[test]
-    fn p2_command_hits_and_universal_ids_cannot_be_equipped() {
+    fn p2_command_hits_and_special_ids_are_slot_compatible() {
         let mut s=close();s.step([0,CROUCH]);s.step([0,CROUCH|LEFT]);s.step([0,LEFT|HEAVY]);
-        assert_eq!(s.fighters[1].action,Move::ArcDrive);
+        assert_eq!(s.fighters[1].action,Move::ForwardSpecial);
         for _ in 1..9{s.step([0,0]);}assert_eq!(s.fighters[0].health,895);
         use crate::moveset::{Moveset,Error,next_id};
         for id in [10,11] {
-            assert_eq!(Moveset::from_ids([id,2,4,6,8]),Err(Error::IncompatibleSlot));
-            assert_eq!(next_id(id),None);
+            assert_eq!(Moveset::from_ids([id,2,4,6,8,10,11]),Err(Error::IncompatibleSlot));
+            assert_eq!(next_id(id),Some(id+2));
         }
     }
     #[test]
@@ -158,10 +158,10 @@ mod tests {
         s.step([RIGHT|HEAVY,0]);assert_eq!(s.fighters[0].action,Move::Heavy);
         let mut s=close();s.hitstop=6;
         s.step([CROUCH,0]);s.step([CROUCH|RIGHT,0]);s.step([RIGHT|HEAVY,0]);
-        assert_eq!(s.fighters[0].buffered,Move::ArcDrive);
+        assert_eq!(s.fighters[0].buffered,Move::ForwardSpecial);
         for _ in 0..3{s.step([0,0]);}
         assert_eq!(s.fighters[0].buffer_left,crate::combat::BUFFER_TICKS);
-        s.step([0,0]);assert_eq!(s.fighters[0].action,Move::ArcDrive);
+        s.step([0,0]);assert_eq!(s.fighters[0].action,Move::ForwardSpecial);
     }
     #[test]
     fn interruption_and_reset_clear_motion() {
