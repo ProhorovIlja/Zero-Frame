@@ -11,7 +11,7 @@ const MAX_CHECK_BACKLOG: u64 = 64;
 pub const MAX_LEAD: u64 = 8;
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 // Bump on incompatible combat rules, serialization or session protocol changes.
-const RULES_REVISION: u16 = 12;
+const RULES_REVISION: u16 = 13;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error { Configuration, Format, Context, Rules, AckAhead, Future, Conflict, Simulation, Desync, Checkpoint, Timeout }
@@ -83,7 +83,7 @@ impl Endpoint {
     /// False = wait for handshake/ack/prediction capacity; caller retries that frame.
     pub fn advance(&mut self, local: u8) -> Result<bool,Error> {
         if let Some(e)=self.failed { return Err(e); }
-        if local > crate::INPUT_MASK { return Err(Error::Format); }
+        if !self.peer.state().styles()[usize::from(self.player)].accepts(local) { return Err(Error::Format); }
         if !self.ready || self.outgoing.len() == WINDOW { return Ok(false); }
         let f=self.peer.frame();
         if f.saturating_sub(self.remote_frame)>=MAX_LEAD {
@@ -183,6 +183,7 @@ impl Endpoint {
         }
         let packet=Packet::decode(bytes,self.session,1-self.player).map_err(|_| Error::Format)?;
         if !self.ready { return Err(Error::Context); }
+        if packet.inputs.iter().any(|&b|!self.peer.state().styles()[usize::from(1-self.player)].accepts(b)){return Err(Error::Format);}
         self.validate_ack(packet.confirmed_before)?;
         let frame=self.peer.frame();
         // Preflight ALL frames before committing any input or ACK. Expired
@@ -230,11 +231,14 @@ impl LoopbackLink {
         Self::bind_with_movesets(local_port,remote_port,session,player,[crate::moveset::Moveset::default();2])
     }
     pub fn bind_with_movesets(local_port:u16,remote_port:u16,session:u64,player:u8,pair:[crate::moveset::Moveset;2])->std::io::Result<Self> {
+        Self::bind_with_config(local_port,remote_port,session,player,pair,[crate::controls::Style::Classic;2])
+    }
+    pub fn bind_with_config(local_port:u16,remote_port:u16,session:u64,player:u8,pair:[crate::moveset::Moveset;2],styles:[crate::controls::Style;2])->std::io::Result<Self> {
         use std::{io::{Error,ErrorKind},net::{Ipv4Addr,UdpSocket}};
         if remote_port==0 || local_port==remote_port {
             return Err(Error::new(ErrorKind::InvalidInput,"invalid ports"));
         }
-        let endpoint=Endpoint::new(State::with_movesets(pair),session,player).map_err(|_| Error::new(ErrorKind::InvalidInput,"invalid session/player"))?;
+        let endpoint=Endpoint::new(State::with_config(pair,styles),session,player).map_err(|_| Error::new(ErrorKind::InvalidInput,"invalid session/player"))?;
         let socket=UdpSocket::bind((Ipv4Addr::LOCALHOST,local_port))?;
         socket.connect((Ipv4Addr::LOCALHOST,remote_port))?;
         socket.set_nonblocking(true)?;
@@ -291,6 +295,23 @@ mod tests {
     }
     fn handshake(a:&mut Endpoint,b:&mut Endpoint) {
         a.receive(&b.control()).unwrap(); b.receive(&a.control()).unwrap();
+    }
+    #[test]
+    fn styles_bind_handshake_and_reject_invalid_future_special_atomically() {
+        use crate::{controls::Style,moveset::Moveset,SPECIAL};
+        let configured=State::with_config([Moveset::default();2],[Style::Modern,Style::Classic]);
+        let mut a=Endpoint::new(configured,123,0).unwrap();
+        let wrong=Endpoint::new(State::default(),123,1).unwrap();
+        assert_eq!(a.receive(&wrong.control()),Err(Error::Rules));
+        assert!(!a.ready());
+        let mut b=Endpoint::new(configured,123,1).unwrap();
+        a.receive(&b.control()).unwrap();b.receive(&a.control()).unwrap();
+        let invalid=Packet{session:123,sender:1,first_frame:0,confirmed_before:0,inputs:vec![0,SPECIAL]}.encode().unwrap();
+        assert_eq!(a.receive(&invalid),Err(Error::Format));
+        assert!(a.future.is_empty());
+        assert_eq!(b.advance(SPECIAL),Err(Error::Format));
+        assert_eq!(a.advance(SPECIAL),Ok(true));
+        assert_eq!(a.peer.state().fighters[0].action,crate::combat::Move::ArcDrive);
     }
     #[test]
     fn handshake_and_ack_validation() {
