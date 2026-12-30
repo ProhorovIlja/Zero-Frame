@@ -1,6 +1,6 @@
 //! Local-only replay, branch takeover and dummy input recording.
 //! No changes to authoritative combat rules or networked modes.
-use crate::{State, controls::Style, profiles::Profile, moveset::Moveset, rollback::Session, replay::{Replay,Error as ReplayError}};
+use crate::{State, controls::Style, profiles::Profile, appearance::{self,Appearance}, moveset::Moveset, rollback::Session, replay::{Replay,Error as ReplayError}};
 
 pub const DUMMY_LIMIT: usize = 600;
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -29,7 +29,10 @@ impl Lab {
         Self::with_profiles(pair,styles,[Profile::Balanced;2])
     }
     pub fn with_profiles(pair:[Moveset;2],styles:[Style;2],profiles:[Profile;2])->Self {
-        Self {session:Session::new(State::with_profiles(pair,styles,profiles),32),trace:Vec::new(),playback:None,
+        Self::with_appearance(pair,styles,profiles,appearance::DEFAULT_PAIR)
+    }
+    pub fn with_appearance(pair:[Moveset;2],styles:[Style;2],profiles:[Profile;2],appearance:[Appearance;2])->Self {
+        Self {session:Session::new(State::with_appearance(pair,styles,profiles,appearance),32),trace:Vec::new(),playback:None,
             dummy:Vec::new(),dummy_mode:DummyMode::Idle,dummy_pos:0}
     }
     pub fn configure(&mut self,pair:[Moveset;2])->Result<(),Error>{self.configure_match(pair,self.state().styles())}
@@ -37,13 +40,16 @@ impl Lab {
         self.configure_profiles(pair,styles,self.state().profiles())
     }
     pub fn configure_profiles(&mut self,pair:[Moveset;2],styles:[Style;2],profiles:[Profile;2])->Result<(),Error>{
+        self.configure_appearance(pair,styles,profiles,self.state().appearances())
+    }
+    pub fn configure_appearance(&mut self,pair:[Moveset;2],styles:[Style;2],profiles:[Profile;2],appearance:[Appearance;2])->Result<(),Error>{
         if self.frame()!=0 || self.playback.is_some() || self.dummy_mode!=DummyMode::Idle {return Err(Error::Mode);}
-        self.session=Session::new(State::with_profiles(pair,styles,profiles),32);Ok(())
+        self.session=Session::new(State::with_appearance(pair,styles,profiles,appearance),32);Ok(())
     }
     pub fn state(&self) -> State { self.session.state() }
     pub fn frame(&self) -> u64 { self.session.frame() }
     pub fn reset(&mut self) {
-        self.session=Session::new(State::with_profiles(self.state().movesets(),self.state().styles(),self.state().profiles()),32); self.trace.clear(); self.playback=None;
+        self.session=Session::new(State::with_appearance(self.state().movesets(),self.state().styles(),self.state().profiles(),self.state().appearances()),32); self.trace.clear(); self.playback=None;
         self.dummy_mode=DummyMode::Idle; self.dummy_pos=0; // keep the recorded clip
     }
     pub fn recorded_len(&self) -> usize { self.trace.len() }
@@ -104,11 +110,11 @@ impl Lab {
         if let Some(p)=&self.playback {
             if p.takeover.is_none() { return Ok(p.source.clone()); }
         }
-        Replay::with_profiles(self.trace.clone(),self.state().movesets(),self.state().styles(),self.state().profiles()).map_err(Error::Replay)
+        Replay::with_appearance(self.trace.clone(),self.state().movesets(),self.state().styles(),self.state().profiles(),self.state().appearances()).map_err(Error::Replay)
     }
     pub fn start_playback(&mut self, source:Replay) {
         self.reset();
-        self.session=Session::new(State::with_profiles(source.movesets(),source.styles(),source.profiles()),32);
+        self.session=Session::new(State::with_appearance(source.movesets(),source.styles(),source.profiles(),source.appearances()),32);
         self.playback=Some(Playback { source,cursor:0,takeover:None });
     }
     pub fn replay_current(&mut self) -> Result<(),Error> {
@@ -122,7 +128,7 @@ impl Lab {
         let p=self.playback.as_mut().ok_or(Error::Mode)?;
         if p.takeover.is_some() { return Err(Error::Mode); }
         if frame>p.source.len() { return Err(Error::Position); }
-        let mut session=Session::new(State::with_profiles(p.source.movesets(),p.source.styles(),p.source.profiles()),32);
+        let mut session=Session::new(State::with_appearance(p.source.movesets(),p.source.styles(),p.source.profiles(),p.source.appearances()),32);
         for &input in &p.source.inputs()[..frame] { session.advance(input).map_err(|_|Error::Simulation)?; }
         self.session=session;
         self.trace=p.source.inputs()[..frame].to_vec();
