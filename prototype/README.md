@@ -41,6 +41,9 @@ Use the Godot executable path if it is not on PATH. Windows compilation and phys
 | Guard | G | L | RB / right shoulder |
 | Crouch | S | Down | B / east, d-pad down, stick down |
 | Low attack | S + F | Down + K | Crouch + light |
+| Sweep | S + E | Down + J | Crouch + fresh heavy |
+| Ground strike | F + E | K + J | Fresh light + heavy together |
+| Quick rise / recovery roll | W / A or D + W | Up / Left or Right + Up | Fresh jump with optional direction while downed |
 | Low guard | S + G | Down + L | Crouch + guard |
 | Parry | G + F | L + K | Guard + fresh light press |
 | Throw / throw break | G + E | L + J | Guard + fresh heavy press |
@@ -157,7 +160,7 @@ implementation does not include GGRS code.
 ## Confirmed checksums, pacing and timeout (control protocol v2)
 
 The control datagram is now 64 bytes, incompatible with v1. The input datagram
-format is unchanged. Current rules revision is 6. Clients must run the same build.
+format is unchanged. Current rules revision is 7. Clients must run the same build.
 Every 8 confirmed simulation frames, the endpoint records a diagnostic checksum
 of the state at that boundary, never the predicted state. A stop-and-wait
 exchange repeats each checkpoint until the other client reports verification;
@@ -222,7 +225,7 @@ and current attack phase, stun, result and latest received combo; no measured
 frame advantage or per-limb hitboxes are implemented yet. Debug range overlays represent the
 existing center-distance tests, not animated geometry.
 
-Replay format `ZFRP` v1, combat revision 5: a fixed little-endian 28-byte header
+Replay format `ZFRP` v1, combat revision 6: a fixed little-endian 28-byte header
 and two input bytes per frame, capped at 11,908 bytes. Length, magic/version,
 input masks, no frames after round end, trace and final diagnostic checksums are
 validated before replacing live state. The file contains no executable scripts,
@@ -278,11 +281,11 @@ simultaneous hits trade independently of iteration order. Collision remains
 center-distance based, not directional per-limb animation hitboxes. HUD H
 shows diagnostic reach, not actual mesh collision. Numeric combo damage is
 damage received during the latest hit sequence, retained until the next hit
-sequence or reset. No meter, chip, grounded attacks, air combos, character move lists or final balance are implemented by this stage.
+sequence or reset. No meter, chip, air combos, character move lists or final balance are implemented by this stage.
 
 Input bits 5 and 6 now represent heavy and crouch. Bit 7 is reserved and invalid
-for wire/replay/training. Canonical state serialization is v5; replay combat
-revision is 5 and transport rules revision is 6. Previous combat replays and
+for wire/replay/training. Canonical state serialization is v6; replay combat
+revision is 6 and transport rules revision is 7. Previous combat replays and
 previous build handshakes are rejected rather than silently misinterpreted.
 The replay file header/layout and UDP packet layout remain unchanged.
 
@@ -305,14 +308,16 @@ on contact or during any of the following five ticks using guard + a **fresh**
 heavy press. Holding heavy before the break does not count. A break inflicts
 no damage and locks both fighters for ten subsequent ticks. An unbroken throw
 deals 120 damage, locks the attacker for 12 subsequent ticks and knocks the
-defender down for 18 ticks followed by six wakeup ticks. Knockdown and wakeup
-are invulnerable to strikes and throws, with no action until the next tick.
+defender down for up to 18 ticks followed by six wakeup ticks. Ordinary strikes
+and throws cannot hit knockdown or wakeup; the ground-only strike and early
+recovery rules below are the explicit exceptions. Normal actions resume on
+the next tick after wakeup.
 The round clock continues, and any unresolved throw is canceled on expiration.
 
 Spot dodge (guard + fresh jump, grounded and standing) lasts 16 ticks; ages
 2–6 evade strikes but not throws. It does not change lateral position. Startup
 and recovery are vulnerable. All durations and damage remain provisional;
-there is no grounded attack or free-form 3D sidestep.
+there is no free-form 3D sidestep.
 
 The pending throw attacker and break countdown are included in rollback state
 and diagnostic checksums. The native bridge exposes them in throw_status()
@@ -325,14 +330,14 @@ Only generic mechanics were studied; no source or assets were copied.
 ## Impact stop and bounded strike input buffer
 
 Strike contact triggers a shared deterministic impact freeze on the following
-ticks: light hit 3, heavy hit 5, low hit 4, block 2, parry 3. Simultaneous
+ticks: light hit 3, heavy hit 5, low/sweep hit 4, ground hit 2, block 2, parry 3. Simultaneous
 contacts use the maximum, not the sum. Whiffs, dodges and throws add no
 impact stop. Movement, gravity, move age and stun countdowns freeze for both
 fighters; the 60 Hz session and round clock still advance. The active contact
 is not repeated and damage is applied once. A terminal round clears freeze
 and any pending strikes rather than delaying the result.
 
-The single-slot strike buffer remembers a fresh light, heavy or crouching low
+The single-slot strike buffer remembers a fresh light, heavy, crouching low, sweep or ground strike
 during recovery, stun or impact stop, except the pending throw-break window. The newest strike replaces the previous
 one, expires after five non-frozen ticks (including capture on a normal tick)
 and is consumed once when legal. Freeze does not age the buffer; releases
@@ -350,7 +355,7 @@ not a motion-input parser, option-select system or finalized accessibility
 policy.
 
 Freeze, buffered move, remaining lifetime and cancel eligibility are in
-canonical state v5. The native bridge exposes input_buffer_status() with
+canonical state v6. The native bridge exposes input_buffer_status() with
 [stop, P1 move, P1 lifetime, P2 move, P2 lifetime]; the debug HUD shows
 impact stop and, when H diagnostics are enabled, queued strikes.
 
@@ -398,3 +403,53 @@ timings are experimental, not final balance or accessibility policy.
 Research references: [Fighting Game Glossary: Dash](https://glossary.infil.net/?t=Dash),
 [Ikemen GO character features](https://github.com/ikemen-engine/ikemen-go/wiki/Character-features).
 No external code or game assets were copied.
+
+
+## Sweep, ground strike and recovery options
+
+| Move | Active age | Total ages | Base damage | Reach |
+|---|---:|---:|---:|---:|
+| Sweep (crouch + fresh heavy) | 8 | 19 | 90 | 110 |
+| Ground strike (fresh light + heavy together, standing) | 4 | 18 | 45 | 105 |
+
+Sweep is a grounded low with ten ticks of blockstun. It cannot hit airborne
+targets; a clean hit causes the same knockdown as an unbroken throw. Ordinary
+strike scaling still applies to sweep damage; knockdown duration itself is
+fixed. Neither new strike can be a light-confirm cancel destination. Ground
+strike requires both attack edges on the same tick (existing guard and crouch
+chord priorities still apply) and does not automatically select a move from
+the opponent's current state.
+
+Ground strike can only hit a grounded, still-knocked-down target in range.
+The single allowed ground hit per knockdown deals up to 45 remaining HP,
+records a separate damage sequence, triggers two ticks of global impact stop,
+and does **not** reset knockdown, relaunch or impose new stun. Normal moves
+and throws cannot hit downed or waking targets. Standing, airborne, already-hit
+or recovering targets are missed by ground strike. Both pre-tick and
+post-movement snapshots must indicate knockdown, so early rise or automatic
+wakeup on the exact contact tick wins. A new knockdown resets the one-hit cap.
+
+The first six completed unfrozen knockdown ticks cannot be skipped; after
+that a fresh jump input without guard/crouch starts six invulnerable wakeup
+ticks immediately. An earlier held button does not queue the rise. No input
+means automatic in-place recovery at the end of 18 knockdown ticks. A fresh
+jump with one horizontal direction chooses a recovery roll, moving 9 units
+per subsequent wakeup tick (54 total in open space), with the usual arena
+clamp and pushboxes; simultaneous left/right selects in-place rise. Movement
+direction is fixed, normal actions are locked until the tick after wakeup,
+and the final locked tick remains protected. Hitstop samples raw input but
+does not advance or initiate recovery. Round termination cancels further
+roll movement. There is no ground relaunch, repeated ground hit or invulnerability after
+wakeup. Overall infinite-combo safety and final balance remain unproven.
+
+The ground-hit cap and roll direction are part of canonical state v6.
+The native bridge ground_status() returns three integers for each fighter:
+ground hit consumed, recovery roll direction, early rise available.
+The HUD shows recovery prompts and the ground-hit limit. Input bits and
+packet layouts are unchanged, but replay combat revision 6 and transport
+rules revision 7 reject old versions.
+
+Research references: [Fighting Game Glossary: Knockdown](https://glossary.infil.net/?t=Knockdown),
+[Quick Rise](https://glossary.infil.net/?t=Quick+Rise),
+[Ikemen GO HitDef compatibility notes](https://github.com/ikemen-engine/Ikemen-GO/wiki/Updating-to-1.1).
+Only generic design concepts were used; no source or assets were imported.
