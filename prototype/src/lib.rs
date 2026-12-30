@@ -1,6 +1,8 @@
 //! Experimental deterministic 60 Hz simulation. Values are placeholders.
 pub mod combat;
 pub mod movement;
+pub mod moveset;
+use moveset::Moveset;
 use movement::Motion;
 use combat::{Move, Stun, ResultKind, Level};
 pub const LEFT: u8 = 1;
@@ -23,8 +25,12 @@ pub struct Fighter {
     pub motion: Motion,
     pub ground_hit: bool, pub rise_dir: i8,
     pub escape_available: bool, pub escape_queued: bool,
+    pub moveset: Moveset,
 }
 impl Fighter {
+    pub fn move_data(&self)->Option<combat::MoveData> {self.moveset.data(self.action)}
+    pub fn move_total(&self)->u8 {self.move_data().map_or_else(||self.action.total(),|d|d.total)}
+    pub fn phase(&self)->u8 {combat::phase_with_data(self.action,self.age,self.stun,self.stun_left,self.move_data())}
     fn start(&mut self, action:Move) {
         self.clear_buffer(); self.motion.clear_tap(); self.action=action; self.age=1; self.result=ResultKind::None;
     }
@@ -68,15 +74,19 @@ pub struct State { pub tick:u32,pub remaining:u32,pub fighters:[Fighter;2],pub t
 impl Default for State {
     fn default() -> Self {
         let f = Fighter { x:-100,y:0,vy:0,health:1000,age:0,facing:1,previous:0,
-            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0,buffered:Move::None,buffer_left:0,buffer_cancel:false,motion:Motion::default(),ground_hit:false,rise_dir:0,escape_available:true,escape_queued:false };
+            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0,buffered:Move::None,buffer_left:0,buffer_cancel:false,motion:Motion::default(),ground_hit:false,rise_dir:0,escape_available:true,escape_queued:false,moveset:Moveset::default() };
         Self { tick:0,remaining:ROUND_TICKS,fighters:[f,Fighter { x:100,facing:-1,..f }],throw_hold:None,hitstop:0 }
     }
 }
 impl State {
-    pub fn reset(&mut self) { *self = Self::default(); }
-    /// Canonical encoding v7 includes all combat state, independent of struct padding.
+    pub fn with_movesets(pair:[Moveset;2])->Self {
+        let mut s=Self::default();s.fighters[0].moveset=pair[0];s.fighters[1].moveset=pair[1];s
+    }
+    pub fn movesets(&self)->[Moveset;2] {self.fighters.map(|f| f.moveset)}
+    pub fn reset(&mut self) { *self = Self::with_movesets(self.movesets()); }
+    /// Canonical encoding v8 includes all combat state, independent of struct padding.
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        let mut b=vec![7];
+        let mut b=vec![8];
         b.extend(self.tick.to_le_bytes()); b.extend(self.remaining.to_le_bytes());
         b.push(self.hitstop);
         b.extend(self.throw_hold.map_or([0,0,0],|h|[1,h.attacker,h.remaining]));
@@ -88,6 +98,7 @@ impl State {
             b.extend([f.buffered as u8,f.buffer_left,u8::from(f.buffer_cancel)]);
             b.extend(f.motion.canonical());
             b.extend([u8::from(f.ground_hit),f.rise_dir as u8,u8::from(f.escape_available),u8::from(f.escape_queued)]);
+            b.extend(f.moveset.ids());
         }
         b
     }
@@ -124,7 +135,7 @@ impl State {
             f.capture(requested,bits,false);
             let queued=if f.buffer_left>0 && (f.y==0 || f.buffered==Move::Light) {f.buffered}else{Move::None};
             // The tick after the declared final age is immediately actionable.
-            if f.stun_left==0 && f.action!=Move::None && f.age>=f.action.total() { f.clear_action(); }
+            if f.stun_left==0 && f.action!=Move::None && f.age>=f.move_total() { f.clear_action(); }
             let mut rise_delta=0;
             let escape=f.escape_ready() && (f.escape_queued || combat::escape_edge(bits,f.previous));
             f.escape_queued=false;
@@ -152,7 +163,8 @@ impl State {
             } else if f.action!=Move::None {
                 if grounded {f.motion.vx=0;}
                 // One hit-confirm-only cancel, from Light into Heavy or Low.
-                if f.action==Move::Light && f.result==ResultKind::Hit && (4..=6).contains(&f.age) &&
+                let can_confirm=f.move_data().is_some_and(|d| (d.active..=d.active+2).contains(&f.age));
+                if f.action==Move::Light && f.result==ResultKind::Hit && can_confirm &&
                     matches!(queued,Move::Heavy | Move::Low) && (requested==queued || f.buffer_cancel) {
                     f.start(queued);
                 } else { f.age+=1; }
@@ -198,7 +210,7 @@ impl State {
         let mut contacts=[None;2];
         for i in 0..2 {
             let a=current[i]; let b=current[1-i];
-            let Some(data)=a.action.data() else {continue};
+            let Some(data)=a.move_data() else {continue};
             if a.age!=data.active || a.x.abs_diff(b.x)>data.range || a.y.abs_diff(b.y)>48 {continue;}
             if data.level==Level::Grounded {
                 // Both snapshots must still be downed: a same-tick rise beats
