@@ -1,12 +1,12 @@
 //! Godot presentation boundary. Rust owns authoritative combat state.
 use godot::prelude::*;
-use zero_frame_core::{State, peer::LatencyLab, rollback::Session, transport::{LoopbackLink,Error as NetError}};
+use zero_frame_core::{State, peer::LatencyLab, training::{Lab,DummyMode}, transport::{LoopbackLink,Error as NetError}};
 
-enum Mode { Local(Session), Simulated(LatencyLab), Direct(LoopbackLink) }
+enum Mode { Local(Lab), Simulated(LatencyLab), Direct(LoopbackLink) }
 impl Mode {
     fn new(simulated: bool) -> Self {
         if simulated { Self::Simulated(LatencyLab::new(State::default())) }
-        else { Self::Local(Session::new(State::default(),32)) }
+        else { Self::Local(Lab::default()) }
     }
     fn state(&self) -> State {
         match self { Self::Local(s) => s.state(), Self::Simulated(l) => l.peer().state(), Self::Direct(l) => l.endpoint().peer().state() }
@@ -33,7 +33,7 @@ impl CombatBridge {
     fn step(&mut self, p1: i64, p2: i64) -> bool {
         if !(0..=31).contains(&p1) || !(0..=31).contains(&p2) { return false; }
         match &mut self.mode {
-            Mode::Local(s) => s.advance([p1 as u8,p2 as u8]).is_ok(),
+            Mode::Local(s) => s.step([p1 as u8,p2 as u8]).is_ok(),
             Mode::Simulated(l) => l.step(p1 as u8,p2 as u8).is_ok(),
             Mode::Direct(l) => {
                 if l.poll().is_err() { return false; }
@@ -46,13 +46,77 @@ impl CombatBridge {
 
     #[func]
     fn reset(&mut self) {
-        if !matches!(self.mode,Mode::Direct(_)) { self.mode = Mode::new(matches!(self.mode,Mode::Simulated(_))); }
+        match &mut self.mode {
+            Mode::Local(l)=>l.reset(),
+            Mode::Simulated(_)=>self.mode=Mode::new(true),
+            Mode::Direct(_)=>{},
+        }
     }
 
     // Changing the lab mode always starts a new match.
     #[func]
     fn set_latency_lab(&mut self, enabled: bool) {
         if !matches!(self.mode,Mode::Direct(_)) { self.mode = Mode::new(enabled); }
+    }
+
+    // Local-only replay/training functions. Network simulation cannot call these.
+    #[func]
+    fn replay_current(&mut self) -> bool {
+        if let Mode::Local(l)=&mut self.mode { l.replay_current().is_ok() } else { false }
+    }
+    #[func]
+    fn replay_bytes(&self) -> PackedByteArray {
+        match &self.mode {
+            Mode::Local(l)=>l.export().map(|r| PackedByteArray::from(r.encode().as_slice())).unwrap_or_default(),
+            _=>PackedByteArray::new(),
+        }
+    }
+    #[func]
+    fn load_replay(&mut self, bytes:PackedByteArray) -> bool {
+        if let Mode::Local(l)=&mut self.mode { l.load_bytes(bytes.as_slice()).is_ok() } else { false }
+    }
+    #[func]
+    fn seek_replay(&mut self, frame:i64) -> bool {
+        if frame<0 || frame>zero_frame_core::replay::MAX_FRAMES as i64 { return false; }
+        if let Mode::Local(l)=&mut self.mode { l.seek(frame as usize).is_ok() } else { false }
+    }
+    #[func]
+    fn takeover_replay(&mut self, player:i64) -> bool {
+        if !(0..=1).contains(&player) { return false; }
+        if let Mode::Local(l)=&mut self.mode { l.takeover(player as usize).is_ok() } else { false }
+    }
+    #[func]
+    fn toggle_dummy_record(&mut self) -> bool {
+        if let Mode::Local(l)=&mut self.mode { l.toggle_dummy_record().is_ok() } else { false }
+    }
+    #[func]
+    fn toggle_dummy_loop(&mut self) -> bool {
+        if let Mode::Local(l)=&mut self.mode { l.toggle_dummy_loop().is_ok() } else { false }
+    }
+    // Replay mode, cursor, total, takeover player, recorded length, dummy mode/length/cursor.
+    #[func]
+    fn training_stats(&self) -> PackedInt64Array {
+        match &self.mode {
+            Mode::Local(l)=>{
+                let (mode,cursor,total,takeover)=l.playback_info();
+                let (dummy,len,pos)=l.dummy_info();
+                let dummy_mode=match dummy { DummyMode::Idle=>0,DummyMode::Record=>1,DummyMode::Loop=>2 };
+                PackedInt64Array::from([mode as i64,cursor as i64,total as i64,takeover.map_or(-1,|p|p as i64),
+                    l.recorded_len() as i64,dummy_mode,len as i64,pos as i64].as_slice())
+            }
+            _=>PackedInt64Array::new(),
+        }
+    }
+    // Per fighter: actual last input mask and attack phase (idle/startup/active/recovery).
+    #[func]
+    fn frame_data(&self) -> PackedInt32Array {
+        let state=self.mode.state();
+        let mut data=[0i32;4];
+        for (i,f) in state.fighters.iter().enumerate() {
+            data[i*2]=i32::from(f.previous);
+            data[i*2+1]=match f.age { 0=>0,1..=3=>1,4=>2,_=>3 };
+        }
+        PackedInt32Array::from(data.as_slice())
     }
 
     // Private loopback only. No listener on LAN or public IP addresses.
