@@ -48,6 +48,7 @@ def run_pair(mode=None):
 run_pair()
 run_pair("custom")
 run_pair("late")
+run_pair("commands")
 
 # Real wall-clock timeout check; hold the silent remote socket open throughout.
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as silent, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as local:
