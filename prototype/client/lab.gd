@@ -204,6 +204,7 @@ func _draw() -> void:
 	var crouch: PackedInt32Array = core.crouch_status()
 	var windows: PackedInt32Array = core.strike_window()
 	var commands: PackedInt32Array = core.command_status()
+	var alternates: PackedInt32Array = core.alternate_command_status()
 	var styles: PackedInt32Array = core.control_styles()
 	var execution: PackedInt32Array = core.execution_status()
 	var selected_ids: PackedInt32Array = core.loadouts()
@@ -230,8 +231,8 @@ func _draw() -> void:
 		if show_ranges and windows[i*3] > 0:
 			var contact := "none" if windows[i*3+2] == 0 else str(windows[i*3+2])
 			draw_string(font,Vector2(barx,174),"Active %d–%d | contact %s" % [windows[i*3],windows[i*3+1],contact],0,-1,15,COL[i])
-		if show_ranges and commands[i*3] > 0:
-			draw_string(font,Vector2(barx,273),"Motion %s | %d ticks left" % [COMMAND_STAGES[commands[i*3]],commands[i*3+1]],0,-1,15,COL[i])
+		if show_ranges and (commands[i*3] > 0 or alternates[i*3+1] > 0):
+			draw_string(font,Vector2(barx,273),"%s %s/%d | Charge %d/%d" % ["DP" if alternates[i*3] else "Motion",COMMAND_STAGES[commands[i*3]],commands[i*3+1],alternates[i*3+1],alternates[i*3+2]],0,-1,15,COL[i])
 		if show_ranges and not direct_link and not latency_lab:
 			var id := selected_ids[i*SLOT_NAMES.size()+selected_slot]
 			var preview: PackedInt32Array = core.strike_info(id)
@@ -282,7 +283,7 @@ func _draw() -> void:
 		draw_string(font, Vector2(480,215),"P%d: BREAK THROW (%d ticks)" % [2-hold[0],hold[1]],0,-1,22,Color.WHITE)
 	var controls := "P1 A/D W F/E G S | P2 arrows K/J L | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
 	if direct_link: controls = "A/D W F/E G S or pad | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
-	draw_string(font,Vector2(64,588),"D, DF, F+Heavy: forward special   |   D, DB, B+Light: back special (relative to facing)",0,-1,16,Color("#aabdc8"))
+	draw_string(font,Vector2(64,588),"D,DF,F+Heavy or F,D,DF+Heavy: forward | D,DB,B+Light or hold B/DB 30f, F+Light: back",0,-1,16,Color("#aabdc8"))
 	var style_hint := "Modern: Q / U / pad LB = forward special; back + Special = back special (80% damage)"
 	if not direct_link and not latency_lab: style_hint += " | F1/F4 switch style + reset"
 	draw_string(font,Vector2(64,610),style_hint,0,-1,15,Color("#aabdc8"))
