@@ -155,7 +155,7 @@ impl CombatBridge {
         PackedInt32Array::from(data.as_slice())
     }
 
-    // Records: player, kind (0 hurt, 1 strike), left, bottom, right, top.
+    // Records: player, kind (0 hurt, 1 live strike, 2 spent strike), left, bottom, right, top.
     // These are current simulation volumes, not a historical contact trace.
     #[func]
     fn collision_boxes(&self) -> PackedInt32Array {
@@ -163,11 +163,25 @@ impl CombatBridge {
         let state=self.mode.state();
         let mut boxes=Vec::with_capacity(48);
         for (i,f) in state.fighters.iter().enumerate() {
-            for (kind,r) in hurtboxes(f).map(|r|(0,r)).chain(strikebox(f).map(|r|(1,r))) {
+            for (kind,r) in hurtboxes(f).map(|r|(0,r)).chain(strikebox(f).map(|r|(if f.contact_age==0 {1}else{2},r))) {
                 boxes.extend([i as i32,kind,r.left,r.bottom,r.right,r.top]);
             }
         }
         PackedInt32Array::from(boxes.as_slice())
+    }
+
+    // Per fighter: first active age, last active age, first resolved contact.
+    // Zero values denote no catalog strike or no contact.
+    #[func]
+    fn strike_window(&self) -> PackedInt32Array {
+        let state=self.mode.state();
+        let mut data=[0i32;6];
+        for (i,f) in state.fighters.iter().enumerate() {
+            if let Some(d)=f.move_data() {
+                data[i*3..i*3+3].copy_from_slice(&[i32::from(d.active),i32::from(d.active_last()),i32::from(f.contact_age)]);
+            }
+        }
+        PackedInt32Array::from(data.as_slice())
     }
 
     #[func]
