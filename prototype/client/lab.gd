@@ -41,6 +41,18 @@ func _ready() -> void:
 			get_tree().quit(2)
 			return
 	for arg in OS.get_cmdline_user_args():
+		if not arg.begins_with("--controls="): continue
+		var fields := arg.trim_prefix("--controls=").split(",")
+		if fields.size() != 2 or fields[0] not in ["classic","modern"] or fields[1] not in ["classic","modern"]:
+			push_error("Expected --controls=classic,modern (P1,P2)")
+			get_tree().quit(2)
+			return
+		var styles := PackedInt32Array([int(fields[0] == "modern"),int(fields[1] == "modern")])
+		if not core.configure_styles(styles):
+			push_error("Control styles rejected")
+			get_tree().quit(2)
+			return
+	for arg in OS.get_cmdline_user_args():
 		if not arg.begins_with("--net="): continue
 		var fields := arg.trim_prefix("--net=").split(",")
 		if fields.size() != 4 or not fields[0].is_valid_int() or not fields[1].is_valid_int() or not fields[2].is_valid_int() or not fields[3].is_valid_int():
@@ -68,6 +80,11 @@ func input_bits(player: int) -> int:
 		if axis < -0.25: bits |= 1
 		if axis > 0.25: bits |= 2
 		if Input.get_joy_axis(devices[player], JOY_AXIS_LEFT_Y) > 0.25 or Input.is_joy_button_pressed(devices[player], JOY_BUTTON_DPAD_DOWN): bits |= 64
+	var style_player := int(core.net_stats()[1]) if direct_link else player
+	var styles: PackedInt32Array = core.control_styles()
+	if styles[style_player] == 1:
+		if Input.is_physical_key_pressed(KEY_Q if player == 0 else KEY_U): bits |= 128
+		if player < devices.size() and Input.is_joy_button_pressed(devices[player], JOY_BUTTON_LEFT_SHOULDER): bits |= 128
 	return bits
 
 func _physics_process(_dt: float) -> void:
@@ -137,6 +154,19 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				if paused and not simulation_error: advance_frame()
 			KEY_H:
 				show_ranges = not show_ranges
+			KEY_F1, KEY_F4:
+				if info[0] != 0:
+					notice = "Exit playback (R) before changing controls"
+				else:
+					var player := 0 if event.physical_keycode == KEY_F1 else 1
+					var styles: PackedInt32Array = core.control_styles()
+					styles[player] = 1 - styles[player]
+					core.reset()
+					if core.configure_styles(styles):
+						notice = "P%d control style changed — new round" % (player+1)
+						paused = true
+						simulation_error = false
+					else: notice = "Control style rejected"
 			KEY_F12:
 				selected_slot = (selected_slot + 1) % SLOT_NAMES.size()
 			KEY_F10, KEY_F11:
@@ -174,6 +204,8 @@ func _draw() -> void:
 	var crouch: PackedInt32Array = core.crouch_status()
 	var windows: PackedInt32Array = core.strike_window()
 	var commands: PackedInt32Array = core.command_status()
+	var styles: PackedInt32Array = core.control_styles()
+	var execution: PackedInt32Array = core.execution_status()
 	for i in range(2):
 		var base := 2 + i * 5
 		var hp := snapshot[base+2]
@@ -188,6 +220,8 @@ func _draw() -> void:
 		var move_name: String = MOVES[frames[fb]]
 		var move_id: int = core.active_move_id(i)
 		if move_id >= 0: move_name = core.strike_name(move_id)
+		if execution[i*2] != 0: move_name += " (shortcut)"
+		draw_string(font,Vector2(barx,61),"Modern" if styles[i] else "Classic",0,-1,15,COL[i])
 		draw_string(font,Vector2(barx,110),"P%d HP %d | %s %d | %s" % [i+1,hp,PHASES[frames[i*2+1]],snapshot[base+3],move_name],0,-1,18,COL[i])
 		draw_string(font,Vector2(barx,131),"Stun %d | last %s | received combo %d/%d | input %03d" % [frames[fb+1],RESULTS[frames[fb+2]],frames[fb+3],frames[fb+4],frames[i*2]],0,-1,14,COL[i])
 		if show_ranges and buffer[1+i*2] != 0:
@@ -241,7 +275,10 @@ func _draw() -> void:
 		draw_string(font, Vector2(480,215),"P%d: BREAK THROW (%d ticks)" % [2-hold[0],hold[1]],0,-1,22,Color.WHITE)
 	var controls := "P1 A/D W F/E G S | P2 arrows K/J L | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
 	if direct_link: controls = "A/D W F/E G S or pad | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
-	draw_string(font,Vector2(64,610),"D, DF, F+Heavy: Arc drive   |   D, DB, B+Light: Return kick (relative to facing)",0,-1,16,Color("#aabdc8"))
+	draw_string(font,Vector2(64,588),"D, DF, F+Heavy: Arc drive   |   D, DB, B+Light: Return kick (relative to facing)",0,-1,16,Color("#aabdc8"))
+	var style_hint := "Modern: Q / U / pad LB = Special; back + Special = Return kick (80% damage)"
+	if not direct_link and not latency_lab: style_hint += " | F1/F4 switch style + reset"
+	draw_string(font,Vector2(64,610),style_hint,0,-1,15,Color("#aabdc8"))
 	if not direct_link and not latency_lab:
 		var ids: PackedInt32Array = core.loadouts()
 		draw_string(font,Vector2(64,634),"Slot %s: P1 %s / P2 %s | F12 select slot • F10/F11 change + reset" % [SLOT_NAMES[selected_slot],core.strike_name(ids[selected_slot]),core.strike_name(ids[5+selected_slot])],0,-1,16,Color("#aabdc8"))
