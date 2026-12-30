@@ -8,6 +8,7 @@ pub mod controls;
 pub mod profiles;
 pub mod effects;
 pub mod appearance;
+pub mod matchplay;
 use appearance::Appearance;
 use profiles::Profile;
 use moveset::Moveset;
