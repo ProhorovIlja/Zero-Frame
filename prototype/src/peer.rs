@@ -36,6 +36,10 @@ impl Peer {
     pub fn confirmed_before(&self) -> u64 {
         self.history.iter().find(|e| e.remote.is_none()).map_or(self.frame(), |e| e.frame)
     }
+    /// Only fully confirmed state boundaries can be used for desync checks.
+    pub fn confirmed_state_at(&self, frame: u64) -> Option<State> {
+        if frame > self.confirmed_before() { None } else { self.session.state_at(frame) }
+    }
     fn ordered(&self, local: u8, remote: u8) -> [u8; 2] {
         if self.local_player == 0 { [local,remote] } else { [remote,local] }
     }
