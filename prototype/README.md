@@ -123,8 +123,9 @@ Build as above, then manually run a bounded integration test (Python 3 required)
 python3 prototype/test_two_clients.py
 ```
 
-This launches two independent Godot headless processes using two transient
-localhost ports and a fresh session number. Both run 180 frames, compare the
+This launches two independent Godot headless processes per run, first with default
+loadouts and then with distinct customized loadouts, using transient localhost ports
+and fresh session numbers. Both run 180 frames per run, compare the
 native checksum against an offline reference, and wait for both input
 boundaries to confirm before exiting. The parent cleans up both child
 processes on success or failure.
@@ -140,6 +141,9 @@ godot --path prototype/client -- --net=32102,32101,97531,1
 ```
 
 Use a new matching positive session number each match and two available ports.
+For customized rounds, pass identical absolute P1-then-P2 loadout IDs to both
+clients, for example `--loadouts=1,2,4,6,8,0,3,5,7,9` before or after the net
+argument. Different pairs fail the initial-state handshake and do not advance.
 Each client uses P1 keyboard controls or its first connected pad for its
 assigned fighter. R/T/Escape do not change simulation state in direct mode;
 exit both clients and restart to play another match. Only one focused window
@@ -161,7 +165,7 @@ implementation does not include GGRS code.
 ## Confirmed checksums, pacing and timeout (control protocol v2)
 
 The control datagram is now 64 bytes, incompatible with v1. The input datagram
-format is unchanged. Current rules revision is 8. Clients must run the same build.
+format is unchanged. Current rules revision is 9. Clients must run the same build.
 Every 8 confirmed simulation frames, the endpoint records a diagnostic checksum
 of the state at that boundary, never the predicted state. A stop-and-wait
 exchange repeats each checkpoint until the other client reports verification;
@@ -198,7 +202,7 @@ No external code copied. Timing and checkpoint constants remain experimental.
 
 ## Local training and replay
 
-Local mode records the actual inputs of both fighters from the default match
+Local mode records the actual inputs of both fighters from the selected match
 start, up to round end (maximum 5,940 frames). Dummy playback and takeover are
 also recorded as the actual inputs used, so exported branches reproduce exactly.
 Recording is independent of the current combat rules. Network/latency modes reject these local-only
@@ -215,6 +219,8 @@ tools, and no training input is injected into network matches.
 | , / . | Seek back/forward 60 frames during ordinary replay; pause at result |
 | Escape / N | Toggle pause / advance one frame while paused |
 | H | Toggle debug center-distance attack/push ranges |
+| F12 | Select attack slot for customization |
+| F10 / F11 | Cycle P1 / P2 compatible strike and start a paused new local round |
 | R | Reset to live match, keep dummy clip in memory, stop recording/loop |
 | T | Switch latency mode; resets local training state |
 
@@ -226,8 +232,8 @@ and current attack phase, stun, result and latest received combo; no measured
 frame advantage or per-limb hitboxes are implemented yet. Debug range overlays represent the
 existing center-distance tests, not animated geometry.
 
-Replay format `ZFRP` v1, combat revision 7: a fixed little-endian 28-byte header
-and two input bytes per frame, capped at 11,908 bytes. Length, magic/version,
+Replay format `ZFRP` v2, combat revision 8: a fixed little-endian 38-byte header
+(including ten strike IDs) and two input bytes per frame, capped at 11,918 bytes. Length, magic/version,
 input masks, no frames after round end, trace and final diagnostic checksums are
 validated before replacing live state. The file contains no executable scripts,
 assets or personal data. Checksums are diagnostics, not signatures. F5 explicitly
@@ -251,10 +257,10 @@ downloaded, inspected at file level or integrated in this milestone.
 
 ## Extended combat rules (experimental)
 
-Combat is data-driven in `src/combat.rs`. All ages are inclusive, 1-based at
+Combat rules are defined in `src/combat.rs` and the strike catalog in `src/moveset.rs`. All ages are inclusive, 1-based at
 60 Hz; a new action may start immediately after its final recovery age.
 
-| Move | Startup | Active | Recovery | Damage | Hitstun | Blockstun | Reach |
+| Default move | Startup | Active | Recovery | Damage | Hitstun | Blockstun | Reach |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Light mid | 3 | 1 | 8 | 80 | 10 | 6 | 120 |
 | Heavy overhead | 6 | 1 | 17 | 140 | 18 | 10 | 145 |
@@ -271,8 +277,8 @@ Guard + a **fresh** light input while grounded and not crouching starts parry.
 Its ages 1–4 can parry a strike, then ages 5–18 are vulnerable recovery.
 Success stops the attacker for 16 frames and clears the defender's parry action.
 The attacker cannot guard-cancel an active attack. Light can cancel to heavy
-or low on fresh input immediately after hit at age 4 through age 6 (three
-possible next unfrozen ticks), or via a strike buffered during the confirmed hitstop, never on block/whiff. Heavy/low cannot cancel. Consecutive
+or low on fresh input immediately after hit at the selected light active age
+through active age + 2 (three possible next unfrozen ticks), or via a strike buffered during the confirmed hitstop, never on block/whiff. Heavy/low cannot cancel. Consecutive
 hits scale damage by 15 percentage points per prior hit with a 35% floor and
 reduce hitstun by two ticks per prior hit with a four-tick floor. This is a
 limited chain prototype, not proof against all infinite sequences.
@@ -282,13 +288,13 @@ simultaneous hits trade independently of iteration order. Collision remains
 center-distance based, not directional per-limb animation hitboxes. HUD H
 shows diagnostic reach, not actual mesh collision. Numeric combo damage is
 damage received during the latest hit sequence, retained until the next hit
-sequence or reset. No general offensive meter, chip, air combos, character move lists or final balance are implemented by this stage.
+sequence or reset. No general offensive meter, chip, air combos, character progression or final balance are implemented by this stage.
 
 Input bits 5 and 6 now represent heavy and crouch. Bit 7 is reserved and invalid
-for wire/replay/training. Canonical state serialization is v7; replay combat
-revision is 7 and transport rules revision is 8. Previous combat replays and
+for wire/replay/training. Canonical state serialization is v8; replay combat
+revision is 8 and transport rules revision is 9. Previous combat replays and
 previous build handshakes are rejected rather than silently misinterpreted.
-The replay file header/layout and UDP packet layout remain unchanged.
+The replay header now contains both loadouts; the UDP packet layout remains unchanged.
 
 References: [Ikemen GO guard flag documentation](https://github.com/ikemen-engine/Ikemen-GO/wiki/State-controllers-%28new%29)
 and [Godot move-data example](https://github.com/aminRX/shoto-fighter-godot/blob/main/core/move_data.gd).
@@ -356,7 +362,7 @@ not a motion-input parser, option-select system or finalized accessibility
 policy.
 
 Freeze, buffered move, remaining lifetime and cancel eligibility are in
-canonical state v7. The native bridge exposes input_buffer_status() with
+canonical state v8. The native bridge exposes input_buffer_status() with
 [stop, P1 move, P1 lifetime, P2 move, P2 lifetime]; the debug HUD shows
 impact stop and, when H diagnostics are enabled, queued strikes.
 
@@ -443,12 +449,12 @@ does not advance or initiate recovery. Round termination cancels further
 roll movement. There is no ground relaunch, repeated ground hit or invulnerability after
 wakeup. Overall infinite-combo safety and final balance remain unproven.
 
-The ground-hit cap and roll direction are part of canonical state v7.
+The ground-hit cap and roll direction are part of canonical state v8.
 The native bridge ground_status() returns three integers for each fighter:
 ground hit consumed, recovery roll direction, early rise available.
 The HUD shows recovery prompts and the ground-hit limit. Input bits and
-packet layouts are unchanged, but replay combat revision 7 and transport
-rules revision 8 reject old versions.
+packet layouts are unchanged, but replay combat revision 8 and transport
+rules revision 9 reject old versions.
 
 Research references: [Fighting Game Glossary: Knockdown](https://glossary.infil.net/?t=Knockdown),
 [Quick Rise](https://glossary.infil.net/?t=Quick+Rise),
@@ -496,14 +502,72 @@ introduced by the pulse. The resource does not remove previously taken
 damage; success is an escape attempt, not guaranteed safety. No claim is made
 that all possible future combo loops are eliminated.
 
-Charge and pending input are serialized in canonical state v7 along with
+Charge and pending input are serialized in canonical state v8 along with
 startup/recovery/recoil and outcomes. Native escape_status() exposes three
 integers per fighter: charge available, currently eligible, queued in hitstop.
 Godot shows charge/ready/queued/spent and escape phase. The input layout is
-unchanged; replay combat revision 7 and transport rules revision 8 reject
+unchanged; replay combat revision 8 and transport rules revision 9 reject
 previous versions. All timings, availability and risk values are provisional.
 
 Research: [Fighting Game Glossary: Burst](https://glossary.infil.net/?t=Burst),
 [Combo](https://glossary.infil.net/?t=Combo), and
 [Ikemen GO](https://github.com/ikemen-engine/Ikemen-GO/). Generic counterplay
 patterns informed this original resource, without importing code or assets.
+
+
+## Compatible strike loadouts (experimental)
+
+The fixed, versioned catalog in src/moveset.rs decouples command slots from
+strike definitions. Every fighter chooses one strike for each of five
+compatible slots, independently, for 32 combinations per fighter. No points
+budget, archetype requirement, progression lock or imported executable
+configuration. These are original debug move names and provisional tradeoffs,
+not final animations, performance balance or character selection.
+
+| Slot | ID | Definition | Active age / total | Damage | Reach |
+|---|---:|---|---|---:|---:|
+| Light | 0 | Quick jab (default) | 4 / 12 | 80 | 120 |
+| Light | 1 | Long straight | 5 / 15 | 75 | 145 |
+| Heavy | 2 | High hammer (default) | 7 / 24 | 140 | 145 |
+| Heavy | 3 | Close elbow | 6 / 22 | 110 | 105 |
+| Low | 4 | Low poke (default) | 5 / 18 | 65 | 105 |
+| Low | 5 | Long low kick | 6 / 20 | 55 | 130 |
+| Sweep | 6 | Wide sweep (default) | 8 / 19 | 90 | 110 |
+| Sweep | 7 | Short sweep | 7 / 20 | 80 | 90 |
+| Ground | 8 | Ground palm (default) | 4 / 18 | 45 | 105 |
+| Ground | 9 | Ground heel | 5 / 21 | 55 | 95 |
+
+The slot's defense / contact semantics are unchanged (mid, overhead, low,
+knockdown or down-only strike). The chosen definition controls actual active
+age, recovery, reach, damage and stun data used in simulation. Light confirms
+use the chosen light's active age instead of assuming age four. Universal
+throw, parry, dodge, movement and combo-escape mechanics are not loadout slots yet.
+The preceding sections' numeric strike examples describe default moves.
+
+F12 selects the slot, F10/F11 cycle the chosen fighter's compatible strike and
+explicitly start a paused new local round. Escape resumes. Recording or
+playback must be exited via R before changing a playback loadout; changing a
+live round restarts it and discards the unsaved current trace, so save first
+if needed. The core configuration API accepts only a validated pair before
+a live round advances, never in replay, latency or direct network mode.
+Reset and latency-mode transitions preserve the selected pair. Saved replays
+restore the recorded pair and interactive takeover retains it.
+
+Canonical state v8 includes all five stable IDs for both fighters. Replay
+format v2 stores them at bytes 28–37 in P1-then-P2 slot order, following the
+existing magic/format/revision/count/final-hash/trace-hash prefix. Malformed
+IDs, wrong slots, changed valid IDs inconsistent with the final state checksum,
+and old versions are rejected. Control protocol layout is unchanged;
+rules revision 9 and initial-state checksum bind both agreed loadouts.
+Private peers must configure the same pair out of band before connection;
+there is no negotiation, server validation, matchmaking or ranked set lock yet.
+Replay hashes are diagnostic, not authentication.
+
+The bridge exposes loadouts(), configure_loadouts(ids), strike_name(id),
+next_strike_id(id), and active_move_id(player). The HUD and range/phase data
+use the selected definitions. A manual two-process custom match verifies
+selected strikes for both players against an offline reference.
+
+Research: [Ikemen GO character features](https://github.com/ikemen-engine/Ikemen-GO/wiki/Character-features)
+and its [common configuration](https://github.com/ikemen-engine/Ikemen-GO/blob/develop/src/resources/defaultConfig.ini).
+No external code or game assets were imported.
