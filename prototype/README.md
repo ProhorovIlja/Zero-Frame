@@ -50,11 +50,11 @@ Use the Godot executable path if it is not on PATH. Windows compilation and phys
 | Spot dodge | G + W | L + Up | Guard + fresh jump press |
 | Combo escape (eligible hitstun only) | G + W | L + Up | Guard + fresh jump press, no other attack/crouch |
 
-R resets; Escape toggles pause. The first two currently connected pads are assigned in connection-list order; keyboard remains active. Device assignment, remapping, disconnect handling, onboarding and real hardware checks are future work. The lab uses primitive debug shapes, not final character models.
+R resets; Escape toggles pause. The first two currently connected pads are assigned in connection-list order; keyboard remains active. Device assignment, remapping, disconnect handling, onboarding and real hardware checks are future work. The default view uses original procedural 3D models; Z toggles the retained 2D debug view. Neither is final character art.
 
 ## Verification
 
-The headless script tests actual native class registration, snapshot values, grounded pushboxes, guarded and unguarded hits, jumping, reset and the main scene's physics callback. No rendering, pad hardware, online matches or cross-platform determinism are validated by this script.
+The headless script tests actual native class registration, snapshot values, grounded pushboxes, guarded and unguarded hits, jumping, reset and the main scene's physics callback. The script also verifies the 3D scene graph, framing, projected hitboxes, profile scaling, snapshot-driven poses, replay seek and view transitions. It does not validate rendered pixels, GPU performance, pad hardware, public online matches or cross-platform determinism.
 
 References: [godot-rust](https://github.com/godot-rust/gdext), [Godot API-version selection](https://godot-rust.github.io/book/toolchain/godot-version.html).
 
@@ -249,7 +249,7 @@ looping against an independent local trace. No real user save is modified.
 Research: [Ikemen GO replay API](https://github.com/ikemen-engine/ikemen-go/wiki/Lua),
 [Ikemen GO dummy module](https://github.com/saintjr2004/Ikemen-GO-RecordReplay),
 [Godot persistent data path](https://docs.godotengine.org/en/stable/tutorials/io/data_paths.html).
-No external code copied. For upcoming licensed 3D presentation, investigate the
+No external code copied. For future higher-detail licensed 3D models and animation, investigate the
 free subsets of [Quaternius Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html)
 and [UAL2](https://quaternius.com/packs/universalanimationlibrary2.html) (CC0);
 the full animation libraries are not necessarily free. Neither has been
@@ -819,3 +819,45 @@ real damage. No external code/assets copied; public [Ikemen GO character
 constants](https://github.com/ikemen-engine/Ikemen-GO/wiki/Character-features)
 were reviewed for broad design context. The numbers and tradeoffs are
 provisional; no roster identity, art, ranked balancing or dynamic tuning yet.
+
+
+## Original 3D arena and articulated presentation
+
+The default presentation is an original industrial test chamber using Godot
+SubViewport, a separate World3D, three directional lights, depth-aware
+geometry and an orthographic combat camera. The procedural deck, panels,
+rails, range markers, and two articulated armored rigs use locally authored
+primitive meshes and materials; no imported assets or textures. The rigs have
+pelvis, torso, head, shoulder/elbow and hip/knee pivots. Colors distinguish
+players; profile scale follows the authoritative physical profile.
+
+The camera tracks the midpoint and widens horizontally with fighter distance
+and vertically with jump height. Positions map from authoritative integer
+combat coordinates (X * 0.01, Y * 0.015 meters). Every sampled pose resets all
+joints before applying the current phase, action age, move, velocity, stance,
+facing and profile. Walking stride derives from position; jump/dash, crouch,
+guard, strikes, throws, dodge, escape, stun and knockdown have provisional
+visual poses. The rig is illustrative, not the collision mesh; combat boxes
+remain the only authoritative collision volumes. No Godot physics bodies or
+visual animation timestamps influence match state.
+
+**Z** toggles the default 3D view and retained 2D lab without resetting the
+match, including direct loopback mode; **H** shows debug volumes (camera
+projection in 3D). `--view=2d` starts the original view and disables the
+3D viewport's render updates. This is a presentation-only milestone:
+canonical v15, replay v5/combat revision 15, and transport rules revision 16
+are unchanged. Existing compatible replays reconstruct the same poses when
+seeking; current poses are sampled rather than interpolated across corrections.
+
+Headless smoke verifies viewport/camera setup, full-stage and high-jump
+framing, profile scales, sample-to-pose consistency, projected coordinates,
+action changes, replay seek, jump and checksum-invariant view toggles.
+Graphical output and performance still need real-display/GPU validation;
+the isolated Linux environment's dummy X server could not open display
+sockets. No final skinned mesh, animation clips, textures, effects or arena
+art polish yet. Godot compatibility renderer remains configured.
+
+References: [Godot SubViewport](https://docs.godotengine.org/en/stable/classes/class_subviewport.html),
+[Viewport](https://docs.godotengine.org/en/stable/classes/class_viewport.html),
+and [Godot demonstration projects](https://github.com/godotengine/godot-demo-projects).
+No external code/assets copied.
