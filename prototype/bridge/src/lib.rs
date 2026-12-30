@@ -1,12 +1,12 @@
 //! Godot presentation boundary. Rust owns authoritative combat state.
 use godot::prelude::*;
-use zero_frame_core::{State, moveset::{self,Moveset}, peer::LatencyLab, training::{Lab,DummyMode}, transport::{LoopbackLink,Error as NetError}};
+use zero_frame_core::{State,controls::{self,Style}, moveset::{self,Moveset}, peer::LatencyLab, training::{Lab,DummyMode}, transport::{LoopbackLink,Error as NetError}};
 
 enum Mode { Local(Lab), Simulated(LatencyLab), Direct(LoopbackLink) }
 impl Mode {
-    fn new(simulated: bool,pair:[Moveset;2]) -> Self {
-        if simulated { Self::Simulated(LatencyLab::new(State::with_movesets(pair))) }
-        else { Self::Local(Lab::with_movesets(pair)) }
+    fn new(simulated: bool,pair:[Moveset;2],styles:[Style;2]) -> Self {
+        if simulated { Self::Simulated(LatencyLab::new(State::with_config(pair,styles))) }
+        else { Self::Local(Lab::with_config(pair,styles)) }
     }
     fn state(&self) -> State {
         match self { Self::Local(s) => s.state(), Self::Simulated(l) => l.peer().state(), Self::Direct(l) => l.endpoint().peer().state() }
@@ -23,7 +23,7 @@ struct CombatBridge {
 #[godot_api]
 impl IRefCounted for CombatBridge {
     fn init(base: Base<RefCounted>) -> Self {
-        Self { base, mode: Mode::new(false,[Moveset::default();2]) }
+        Self { base, mode: Mode::new(false,[Moveset::default();2],[Style::Classic;2]) }
     }
 }
 
@@ -48,7 +48,7 @@ impl CombatBridge {
     fn reset(&mut self) {
         match &mut self.mode {
             Mode::Local(l)=>l.reset(),
-            Mode::Simulated(_)=>self.mode=Mode::new(true,self.mode.state().movesets()),
+            Mode::Simulated(_)=>self.mode=Mode::new(true,self.mode.state().movesets(),self.mode.state().styles()),
             Mode::Direct(_)=>{},
         }
     }
@@ -56,7 +56,7 @@ impl CombatBridge {
     // Changing the lab mode always starts a new match.
     #[func]
     fn set_latency_lab(&mut self, enabled: bool) {
-        if !matches!(self.mode,Mode::Direct(_)) { self.mode = Mode::new(enabled,self.mode.state().movesets()); }
+        if !matches!(self.mode,Mode::Direct(_)) { self.mode = Mode::new(enabled,self.mode.state().movesets(),self.mode.state().styles()); }
     }
 
     // Pair of five stable strike IDs, ordered by command slot.
@@ -71,6 +71,23 @@ impl CombatBridge {
         let Ok(pair)=moveset::decode_pair(&raw) else {return false;};
         if let Mode::Local(l)=&mut self.mode {l.configure(pair).is_ok()}else{false}
     }
+    #[func]
+    fn control_styles(&self)->PackedInt32Array {
+        PackedInt32Array::from(self.mode.state().styles().map(|s|s as i32).as_slice())
+    }
+    #[func]
+    fn configure_styles(&mut self,ids:PackedInt32Array)->bool {
+        let Ok(raw)=ids.as_slice().iter().map(|&v|u8::try_from(v)).collect::<Result<Vec<_>,_>>() else {return false;};
+        let Some(styles)=controls::decode_pair(&raw) else {return false;};
+        if let Mode::Local(l)=&mut self.mode {l.configure_match(l.state().movesets(),styles).is_ok()}else{false}
+    }
+    // Per fighter: active shortcut provenance and buffered shortcut provenance.
+    #[func]
+    fn execution_status(&self)->PackedInt32Array {
+        let [a,b]=self.mode.state().fighters;
+        PackedInt32Array::from([i32::from(a.action_shortcut),i32::from(a.buffer_shortcut),i32::from(b.action_shortcut),i32::from(b.buffer_shortcut)].as_slice())
+    }
+
     #[func]
     fn strike_name(&self,id:i64)->GString {
         u8::try_from(id).ok().and_then(moveset::definition).map_or_else(GString::new,|d|GString::from(d.name))
@@ -260,7 +277,7 @@ impl CombatBridge {
     fn start_loopback(&mut self, local_port:i64, remote_port:i64, session:i64, player:i64) -> bool {
         if matches!(self.mode,Mode::Direct(_)) || !(1..=65535).contains(&local_port) ||
             !(1..=65535).contains(&remote_port) || session<=0 || !(0..=1).contains(&player) { return false; }
-        match LoopbackLink::bind_with_movesets(local_port as u16,remote_port as u16,session as u64,player as u8,self.mode.state().movesets()) {
+        match LoopbackLink::bind_with_config(local_port as u16,remote_port as u16,session as u64,player as u8,self.mode.state().movesets(),self.mode.state().styles()) {
             Ok(l) => { self.mode=Mode::Direct(l); true }
             Err(_) => false,
         }
