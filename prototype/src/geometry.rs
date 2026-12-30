@@ -30,19 +30,14 @@ pub fn hurtboxes(f:&Fighter)->impl Iterator<Item=Rect>+'_ {
     pose.iter().map(|r|r.world(f))
 }
 
-/// One authored active volume per catalog strike. Horizontal tips retain
-/// nominal reach vs the standing torso, not against every possible pose.
-/// A ground attack uses the downed volume's width instead.
+/// Authored per-tick volume. Geometry remains visible even after contact
+/// is consumed; eligibility is evaluated by the combat resolver.
 pub fn strikebox(f:&Fighter)->Option<Rect> {
     let strike=f.moveset.selected(f.action)?;
-    if f.age!=strike.data.active {return None;}
-    let (bottom,top)=match strike.id {
-        0=>(38,68),1=>(44,70),2=>(42,106),3=>(34,82),
-        4=>(6,28),5=>(4,26),6=>(0,24),7=>(0,22),
-        8=>(0,18),9=>(0,12),_=>return None,
-    };
+    let offset=f.age.checked_sub(strike.data.active)?;
+    let frame=strike.frames.get(usize::from(offset))?;
     let target_half=if f.action==Move::GroundStrike {32}else{20};
-    Some(Rect::new(0,bottom,strike.data.range as i32-target_half,top).world(f))
+    Some(Rect::new(0,frame.bottom,strike.data.range as i32-target_half+frame.tip_delta,frame.top).world(f))
 }
 pub fn strike_overlaps(a:&Fighter,b:&Fighter)->bool {
     strikebox(a).is_some_and(|hit|hurtboxes(b).any(|hurt|hit.overlaps(hurt)))
@@ -71,11 +66,18 @@ mod tests {
     fn all_catalog_boxes_active_only_and_mirrored() {
         for d in crate::moveset::CATALOG {
             let mut f=active(d.slot,d.id);
-            let r=strikebox(&f).unwrap();
-            assert!(r.left<r.right && r.bottom<r.top);
-            f.facing=-1;assert_eq!(strikebox(&f),Some(Rect::new(-r.right,r.bottom,-r.left,r.top)));
-            f.age-=1;assert!(strikebox(&f).is_none());
-            f.age+=2;assert!(strikebox(&f).is_none());
+            assert_eq!(d.frames.len(),usize::from(d.data.active_ticks));
+            assert!(d.data.active_last()<d.data.total);
+            let mut previous=None;
+            for age in d.data.active..=d.data.active_last() {
+                f.age=age;f.facing=1;
+                let r=strikebox(&f).unwrap();
+                assert!(r.left<r.right && r.bottom<r.top);
+                assert_ne!(previous,Some(r));previous=Some(r);
+                f.facing=-1;assert_eq!(strikebox(&f),Some(Rect::new(-r.right,r.bottom,-r.left,r.top)));
+            }
+            f.age=d.data.active-1;assert!(strikebox(&f).is_none());
+            f.age=d.data.active_last()+1;assert!(strikebox(&f).is_none());
         }
     }
     #[test]
@@ -126,6 +128,109 @@ mod tests {
         s.hitstop=2;s.step([0,0]);s.step([0,0]);assert!(s.fighters[0].crouched);
         s.step([0,0]);assert!(!s.fighters[0].crouched);
         s.step([CROUCH|HEAVY,0]);s.step([0,0]);assert!(s.fighters[0].crouched);
+    }
+    fn unfreeze(s:&mut State) {while s.hitstop>0 {s.step([0,0]);}}
+    fn late_jab()->State {
+        let mut s=State::default();s.fighters[0].x=-60;s.fighters[1].x=61;
+        s.step([ATTACK,0]);for _ in 0..3{s.step([0,0]);}
+        assert_eq!(s.fighters[0].age,4);assert_eq!(s.fighters[0].contact_age,0);
+        assert_eq!(s.fighters[1].health,1000);
+        s.step([0,LEFT]);assert_eq!(s.fighters[0].contact_age,5);
+        assert_eq!(s.fighters[1].health,920);s
+    }
+    #[test]
+    fn later_active_contact_moves_hit_confirm_window() {
+        let mut s=late_jab();unfreeze(&mut s);
+        s.step([0,0]);s.step([0,0]);assert_eq!(s.fighters[0].age,7);
+        let mut expired=s;expired.step([0,0]);expired.step([HEAVY,0]);
+        assert_eq!(expired.fighters[0].action,Move::Light);
+        s.step([HEAVY,0]);assert_eq!(s.fighters[0].action,Move::Heavy);
+        assert_eq!(s.fighters[0].contact_age,0);
+    }
+    #[test]
+    fn hit_and_block_consume_all_later_frames() {
+        for guard in [0,crate::GUARD] {
+            let mut s=State::default();s.fighters[0].x=-30;s.fighters[1].x=30;
+            s.step([HEAVY,guard]);for _ in 1..7{s.step([0,guard]);}
+            assert_eq!(s.fighters[0].contact_age,7);
+            let hp=s.fighters[1].health;let stun=s.fighters[1].stun_left;
+            unfreeze(&mut s);
+            for age in 8..=9 {
+                s.step([0,0]);assert_eq!(s.fighters[0].age,age);
+                assert_eq!(s.fighters[0].phase(),2);
+                assert!(strikebox(&s.fighters[0]).is_some());
+                assert_eq!(s.hitstop,0);assert_eq!(s.fighters[1].health,hp);
+                assert_eq!(s.fighters[1].stun_left,stun-(age-7));
+            }
+            s.step([0,0]);assert_eq!(s.fighters[0].phase(),3);
+            assert!(strikebox(&s.fighters[0]).is_none());
+        }
+    }
+    #[test]
+    fn dodge_consumes_swing_even_after_dodge_ends() {
+        use crate::combat::ResultKind;
+        let mut s=State::default();s.fighters[0].x=-30;s.fighters[1].x=30;
+        s.fighters[0].action=Move::Heavy;s.fighters[0].age=6;
+        s.fighters[1].action=Move::Dodge;s.fighters[1].age=5;
+        s.step([0,0]);assert_eq!(s.fighters[0].result,ResultKind::Dodged);
+        assert_eq!(s.fighters[0].contact_age,7);
+        s.step([0,0]);s.step([0,0]);assert_eq!(s.fighters[1].age,8);
+        assert_eq!(s.fighters[1].health,1000);assert_eq!(s.hitstop,0);
+    }
+    #[test]
+    fn protected_tick_does_not_consume_then_wakeup_can_be_hit() {
+        let mut s=State::default();s.fighters[0].x=-30;s.fighters[1].x=30;
+        s.fighters[0].action=Move::Light;s.fighters[0].age=3;
+        s.fighters[1].stun=Stun::Wakeup;s.fighters[1].stun_left=1;
+        s.step([0,0]);assert_eq!(s.fighters[1].health,1000);
+        assert_eq!(s.fighters[0].contact_age,0);
+        s.step([0,0]);assert_eq!(s.fighters[1].health,920);
+        assert_eq!(s.fighters[0].contact_age,5);
+    }
+    #[test]
+    fn late_parry_clears_strike_and_prevents_remaining_contact() {
+        use crate::combat::ResultKind;
+        let mut s=State::default();s.fighters[0].x=-60;s.fighters[1].x=61;
+        s.fighters[0].action=Move::Heavy;s.fighters[0].age=6;
+        // Outside heavy's 145 first-frame nominal range, then deliberately
+        // move into range before the next tick to isolate late parry.
+        s.fighters[1].x=86;s.step([0,0]);assert_eq!(s.fighters[0].contact_age,0);
+        s.fighters[1].x=60;s.step([0,crate::GUARD|ATTACK]);
+        assert_eq!(s.fighters[0].result,ResultKind::Parried);
+        assert_eq!(s.fighters[0].action,Move::None);
+        assert_eq!(s.fighters[0].contact_age,0);
+        unfreeze(&mut s);s.step([0,0]);
+        assert_eq!(s.fighters[1].health,1000);
+    }
+    #[test]
+    fn a_late_hit_rollback_and_replay_preserve_contact_age() {
+        let pair=[Moveset::from_ids([1,2,4,6,8]).unwrap(),Moveset::default()];
+        let initial=State::with_movesets(pair);
+        let mut inputs=vec![[0,LEFT];6];inputs.push([ATTACK,0]);
+        inputs.extend([[0,0];4]);inputs.push([0,LEFT]);inputs.extend([[0,0];12]);
+        let mut a=Session::new(initial,64);let mut b=Session::new(initial,64);
+        for (i,p) in inputs.iter().copied().enumerate() {
+            a.advance(if i==11 {[0,0]}else{p}).unwrap();b.advance(p).unwrap();
+            if i==10 {assert_eq!(b.state().fighters[0].contact_age,0);}
+            if i==11 {assert_eq!(b.state().fighters[0].contact_age,6);}
+        }
+        assert_eq!(a.state().fighters[1].health,1000);assert_eq!(b.state().fighters[1].health,925);
+        a.correct(11,[0,LEFT]).unwrap();assert_eq!(a.state(),b.state());
+        let replay=Replay::with_movesets(inputs,pair).unwrap();
+        let during=replay.state_at(12).unwrap();assert_eq!(during.fighters[0].contact_age,6);
+        assert_eq!(replay.state_at(replay.len()).unwrap(),b.state());
+        let mut altered=during;altered.fighters[0].contact_age=0;
+        assert_ne!(altered.checksum(),during.checksum());
+    }
+    #[test]
+    fn trade_clears_contact_age_and_new_swing_can_hit() {
+        let mut s=State::default();s.fighters[0].x=-30;s.fighters[1].x=30;
+        s.step([ATTACK,ATTACK]);for _ in 1..4{s.step([0,0]);}
+        assert_eq!(s.fighters.map(|f| f.health),[920,920]);
+        assert_eq!(s.fighters.map(|f| f.contact_age),[0,0]);
+        unfreeze(&mut s);for _ in 0..10{s.step([0,0]);}
+        s.step([ATTACK,0]);for _ in 1..4{s.step([0,0]);}
+        assert_eq!(s.fighters[1].health,840);assert_eq!(s.fighters[0].contact_age,4);
     }
     #[test]
     fn pose_is_replay_and_rollback_state() {
