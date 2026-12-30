@@ -42,13 +42,63 @@ func _initialize() -> void:
 	ok = check(c.rollback_stats()[0] == 1 and c.rollback_stats()[1] == 0, "latency reset") and ok
 	c.set_latency_lab(false)
 	ok = check(not c.step(-1,0) and c.rollback_stats()[1] == 0, "invalid input rejection") and ok
+	# Native replay and dummy integration, including binary file I/O.
+	var training: Object = ClassDB.instantiate("CombatBridge")
+	for i in range(120):
+		training.step(4 if i % 17 == 0 else 2,1)
+	var original: String = training.checksum()
+	var replay: PackedByteArray = training.replay_bytes()
+	ok = check(replay.size() == 268 and training.replay_current(), "recorded replay") and ok
+	for i in range(120): training.step(8,16)
+	ok = check(training.checksum() == original and training.training_stats()[1] == 120, "complete replay") and ok
+	ok = check(training.seek_replay(40) and training.takeover_replay(0), "replay takeover") and ok
+	for i in range(40,120): training.step(1,16)
+	var branch: PackedByteArray = training.replay_bytes()
+	var branch_hash: String = training.checksum()
+	ok = check(branch != replay and branch_hash != original, "branch differs") and ok
+	var file_path := "user://replay_smoke_%d_%d.zfr" % [OS.get_process_id(),Time.get_ticks_usec()]
+	var store_script = preload("res://replay_store.gd")
+	if FileAccess.file_exists(file_path):
+		push_error("unexpected existing smoke file")
+		quit(7)
+		return
+	ok = check(store_script.save(branch,file_path), "save file") and ok
+	var disk_bytes: PackedByteArray = store_script.load_bytes(file_path)
+	ok = check(disk_bytes == branch and training.load_replay(disk_bytes), "load file") and ok
+	for i in range(120): training.step(0,0)
+	ok = check(training.checksum() == branch_hash, "replay disk checksum") and ok
+	if FileAccess.file_exists(file_path): DirAccess.remove_absolute(file_path)
+	ok = check(not FileAccess.file_exists(file_path), "smoke file cleanup") and ok
+	training.reset()
+	ok = check(training.toggle_dummy_record(), "dummy start") and ok
+	for value in [1,16,8]: training.step(0,value)
+	ok = check(training.toggle_dummy_record(), "dummy stop") and ok
+	training.reset()
+	ok = check(training.toggle_dummy_loop(), "dummy loop start") and ok
+	for i in range(12): training.step(2,4)
+	var truth: Object = ClassDB.instantiate("CombatBridge")
+	for i in range(12): truth.step(2,[1,16,8][i%3])
+	ok = check(training.checksum() == truth.checksum() and training.training_stats()[7] == 0, "dummy loop matches") and ok
+	c.set_latency_lab(true)
+	ok = check(c.replay_bytes().is_empty() and not c.toggle_dummy_record() and not c.load_replay(replay), "network mode rejects training") and ok
+	print("REPLAY_TRAINING_SMOKE original=%s branch=%s bytes=%d" % [original,branch_hash,branch.size()])
 	# Load the actual scene and drive the native simulation via its physics callback.
 	var scene: Node = load("res://lab.tscn").instantiate()
+	if not check(scene.get_script() != null,"main scene script loaded"):
+		scene.free()
+		quit(8)
+		return
 	root.add_child.call_deferred(scene)
 	await process_frame
 	await physics_frame
 	await physics_frame
 	ok = check(scene.snapshot[0] > 0, "client physics did not advance native state") and ok
+	scene.paused = true
+	var event := InputEventKey.new()
+	event.physical_keycode = KEY_F6
+	event.pressed = true
+	scene._unhandled_key_input(event)
+	ok = check(scene.core.training_stats()[0] == 1, "scene replay shortcut") and ok
 	scene.queue_free()
 	if ok: print("NATIVE_BRIDGE_SMOKE=PASS")
 	quit(0 if ok else 1)
