@@ -60,3 +60,5 @@ Frame-indexed rollback::Session added alongside legacy Timeline. Tested reversal
 
 
 2026-12-30 — Pre-development design review recorded in PREDEVELOPMENT_REVIEW.md (commit e4d0fc4). Gameplay development paused at owner request. Owner direction: equal physical dimensions for created fighters; fixed authored styles and immediate competitive access remain proposals requiring approval against DECISIONS.md. Research references and readiness gates documented. No gameplay code, dependencies or assets changed; no new build or test run. Existing verified prototype baseline remains intact.
+
+2026-12-30 — Owner prioritizes personal offline combat/training playtest before all product expansion. OFFLINE_COMBAT_GATE.md (f0d13c0) records researched feel-first approach, proposed minimal Windows candidate, manual playtest and explicit owner acceptance gate. This overrides earlier roadmap ordering; gameplay remains paused during preparation. No code, assets, build or tests changed.
