@@ -5,15 +5,23 @@ const CHECK_TARGET := 176
 var bridge: Object
 var reference: Object
 var linger := 0
+var custom_mode := false
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 4:
+	if args.size() != 4 and (args.size() != 5 or args[4] != "custom"):
 		push_error("Expected local_port remote_port session player")
 		quit(2)
 		return
 	bridge = ClassDB.instantiate("CombatBridge")
 	reference = ClassDB.instantiate("CombatBridge")
+	custom_mode = args.size() == 5
+	if custom_mode:
+		var ids := PackedInt32Array([1,2,4,6,8,0,3,5,7,9])
+		if not bridge.configure_loadouts(ids) or not reference.configure_loadouts(ids):
+			push_error("Custom loadout setup failed")
+			quit(11)
+			return
 	if not bridge.start_loopback(int(args[0]),int(args[1]),int(args[2]),int(args[3])):
 		push_error("Loopback bind failed")
 		quit(3)
@@ -21,6 +29,12 @@ func _initialize() -> void:
 	for i in range(TARGET):
 		var bits := input_pair(i)
 		reference.step(bits[0],bits[1])
+		if custom_mode:
+			if (i == 16 and (reference.snapshot()[9] != 925 or reference.active_move_id(0) != 1)) or (i == 26 and reference.snapshot()[9] != 806) or (i == 65 and (reference.snapshot()[4] != 890 or reference.active_move_id(1) != 3)):
+				push_error("Custom reference did not exercise both selected strikes")
+				quit(12)
+				return
+			continue
 		if (i == 15 and reference.input_buffer_status()[0] != 3) or (i == 16 and reference.input_buffer_status()[1] != 2) or (i == 25 and reference.snapshot()[9] != 801):
 			push_error("Reference trace did not exercise hitstop and buffered combo")
 			quit(7)
@@ -40,6 +54,13 @@ func _initialize() -> void:
 	physics_frame.connect(tick)
 
 func input_pair(frame: int) -> Array[int]:
+	if custom_mode:
+		if frame < 12: return [2,1]
+		if frame == 12: return [4,0]
+		if frame == 17: return [32,0]
+		if frame == 60: return [0,32]
+		if frame < 90: return [0,0]
+		return [4 if frame % 17 == 0 else 2, 68 if frame % 23 == 0 else 1]
 	if frame < 12: return [2,1]
 	if frame == 12: return [4,0]
 	if frame == 16: return [32,0]
