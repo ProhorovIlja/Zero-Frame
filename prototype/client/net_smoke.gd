@@ -24,7 +24,7 @@ func _initialize() -> void:
 	physics_frame.connect(tick)
 
 func input_pair(frame: int) -> Array[int]:
-	return [4 if frame % 19 == 0 else 2, 16 if frame % 7 == 0 else 1]
+	return [32 if frame % 41 == 0 else (68 if frame % 19 == 0 else 2), 20 if frame % 37 == 0 else (80 if frame % 7 == 0 else 1)]
 
 func tick() -> void:
 	var stats: PackedInt64Array = bridge.rollback_stats()
