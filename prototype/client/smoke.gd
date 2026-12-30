@@ -106,6 +106,32 @@ func _initialize() -> void:
 	for i in range(40): c.step(0,0)
 	ok = check(c.snapshot()[3] == 0 and c.movement_data()[6] == 0,"landing restores dash") and ok
 	if ok: print("MOBILITY_SMOKE=PASS")
+	# Sweep, one ground-only follow-up, and directional recovery.
+	c.reset()
+	for i in range(12): c.step(2,1)
+	c.step(96,0)
+	for i in range(7): c.step(0,0)
+	ok = check(c.snapshot()[9] == 910 and c.frame_data()[3] == 8 and c.input_buffer_status()[0] == 4,"sweep knockdown") and ok
+	for i in range(15): c.step(0,0)
+	ok = check(c.ground_status()[5] == 1,"early rise available") and ok
+	c.step(36,0)
+	for i in range(3): c.step(0,0)
+	ok = check(c.snapshot()[9] == 865 and c.ground_status()[3] == 1 and c.frame_data()[13] == 3,"ground hit no stun refresh") and ok
+	for i in range(2): c.step(0,0)
+	var roll_start: int = c.snapshot()[7]
+	c.step(0,10)
+	ok = check(c.ground_status()[4] == 1 and c.frame_data()[3] == 9,"directional rise") and ok
+	for i in range(6): c.step(0,0)
+	ok = check(c.snapshot()[7] == roll_start+54 and c.frame_data()[3] == 0,"roll displacement and recovery") and ok
+	c.reset()
+	for i in range(12): c.step(2,1)
+	c.step(96,0)
+	for i in range(7+4+11): c.step(0,0)
+	c.step(36,0)
+	for i in range(2): c.step(0,0)
+	c.step(0,8)
+	ok = check(c.snapshot()[9] == 910 and c.frame_data()[3] == 9,"same-frame quick rise evades ground attack") and ok
+	if ok: print("GROUND_GAME_SMOKE=PASS")
 	# Compare the full native state, not just displayed coordinates.
 	var local: Object = ClassDB.instantiate("CombatBridge")
 	c.set_latency_lab(true)
@@ -118,11 +144,23 @@ func _initialize() -> void:
 		elif i < 85:
 			a = 1 if i == 50 or i == 52 else (8 if i == 62 else (2 if i == 63 or i == 65 else 0))
 			b = 0
+		elif i < 110:
+			a = 2
+			b = 1
+		elif i < 150:
+			a = 96 if i == 110 else (36 if i == 133 else 0)
+			b = 10 if i == 139 else 0
 		ok = check(local.step(a,b) and c.step(a,b), "latency step") and ok
 		if i == 25:
 			ok = check(local.snapshot()[9] == 801,"latency reference exercises hitstop combo") and ok
 		if i == 52 or i == 65:
 			ok = check(local.movement_data()[1] == (2 if i == 52 else 3),"latency reference exercises dash") and ok
+		if i == 117:
+			ok = check(local.snapshot()[9] == 711 and local.frame_data()[3] == 8,"latency reference sweep") and ok
+		if i == 136:
+			ok = check(local.snapshot()[9] == 666 and local.ground_status()[3] == 1,"latency reference ground hit") and ok
+		if i == 139:
+			ok = check(local.ground_status()[4] == 1,"latency reference recovery roll") and ok
 	ok = check(c.flush_latency_lab(), "latency drain") and ok
 	var stats: PackedInt64Array = c.rollback_stats()
 	ok = check(c.checksum() == local.checksum() and stats[1] == 600 and stats[2] == 600 and stats[3] > 0 and stats[5] == 0, "rollback convergence") and ok
