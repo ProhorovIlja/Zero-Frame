@@ -118,11 +118,20 @@ impl CombatBridge {
             data[i*2+1]=i32::from(zero_frame_core::combat::phase(f.action,f.age,f.stun,f.stun_left));
             let base=4+i*8;
             let move_data=f.action.data();
+            let (reach,active)=if f.action==zero_frame_core::combat::Move::Throw {
+                (zero_frame_core::combat::THROW_RANGE as i32,i32::from(zero_frame_core::combat::THROW_ACTIVE))
+            } else if f.action==zero_frame_core::combat::Move::Dodge { (0,2) }
+            else { (move_data.map_or(0,|d|d.range as i32),move_data.map_or(0,|d|i32::from(d.active))) };
             data[base..base+8].copy_from_slice(&[f.action as i32,i32::from(f.stun_left),f.result as i32,
-                i32::from(f.combo_hits),i32::from(f.combo_damage),move_data.map_or(0,|d|d.range as i32),
-                move_data.map_or(0,|d|i32::from(d.active)),i32::from(f.action.total())]);
+                i32::from(f.combo_hits),i32::from(f.combo_damage),reach,active,i32::from(f.action.total())]);
         }
         PackedInt32Array::from(data.as_slice())
+    }
+
+    // Pending throw attacker (zero-based) and remaining break ticks.
+    #[func]
+    fn throw_status(&self) -> PackedInt32Array {
+        PackedInt32Array::from(self.mode.state().throw_hold.map_or([-1,0],|h|[i32::from(h.attacker),i32::from(h.remaining)]).as_slice())
     }
 
     // Private loopback only. No listener on LAN or public IP addresses.
