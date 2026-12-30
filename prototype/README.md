@@ -42,6 +42,8 @@ Use the Godot executable path if it is not on PATH. Windows compilation and phys
 | Low attack | S + F | Down + K | Crouch + light |
 | Low guard | S + G | Down + L | Crouch + guard |
 | Parry | G + F | L + K | Guard + fresh light press |
+| Throw / throw break | G + E | L + J | Guard + fresh heavy press |
+| Spot dodge | G + W | L + Up | Guard + fresh jump press |
 
 R resets; Escape toggles pause. The first two currently connected pads are assigned in connection-list order; keyboard remains active. Device assignment, remapping, disconnect handling, onboarding and real hardware checks are future work. The lab uses primitive debug shapes, not final character models.
 
@@ -154,7 +156,7 @@ implementation does not include GGRS code.
 ## Confirmed checksums, pacing and timeout (control protocol v2)
 
 The control datagram is now 64 bytes, incompatible with v1. The input datagram
-format is unchanged. Current rules revision is 3. Clients must run the same build.
+format is unchanged. Current rules revision is 4. Clients must run the same build.
 Every 8 confirmed simulation frames, the endpoint records a diagnostic checksum
 of the state at that boundary, never the predicted state. A stop-and-wait
 exchange repeats each checkpoint until the other client reports verification;
@@ -219,7 +221,7 @@ and current attack phase, stun, result and latest received combo; no measured
 frame advantage or per-limb hitboxes are implemented yet. Debug range overlays represent the
 existing center-distance tests, not animated geometry.
 
-Replay format `ZFRP` v1, combat revision 2: a fixed little-endian 28-byte header
+Replay format `ZFRP` v1, combat revision 3: a fixed little-endian 28-byte header
 and two input bytes per frame, capped at 11,908 bytes. Length, magic/version,
 input masks, no frames after round end, trace and final diagnostic checksums are
 validated before replacing live state. The file contains no executable scripts,
@@ -275,12 +277,11 @@ simultaneous hits trade independently of iteration order. Collision remains
 center-distance based, not directional per-limb animation hitboxes. HUD H
 shows diagnostic reach, not actual mesh collision. Numeric combo damage is
 damage received during the latest hit sequence, retained until the next hit
-sequence or reset. No grabs, dodges, meter, knockdowns, chip, hitstop, air
-combos, character move lists or final balance are implemented by this stage.
+sequence or reset. No meter, chip, hitstop, grounded attacks, air combos, character move lists or final balance are implemented by this stage.
 
 Input bits 5 and 6 now represent heavy and crouch. Bit 7 is reserved and invalid
-for wire/replay/training. Canonical state serialization is v2; replay combat
-revision is 2 and transport rules revision is 3. Previous combat replays and
+for wire/replay/training. Canonical state serialization is v3; replay combat
+revision is 3 and transport rules revision is 4. Previous combat replays and
 previous build handshakes are rejected rather than silently misinterpreted.
 The replay file header/layout and UDP packet layout remain unchanged.
 
@@ -288,3 +289,33 @@ References: [Ikemen GO guard flag documentation](https://github.com/ikemen-engin
 and [Godot move-data example](https://github.com/aminRX/shoto-fighter-godot/blob/main/core/move_data.gd).
 No source code or game assets were copied; only generic design patterns informed
 this original ruleset.
+
+
+## Throw, throw break, spot dodge and knockdown
+
+The grounded, non-crouching chord priority is throw, parry, then spot dodge.
+A throw has one contact at age 5 (range 80 inclusive, both fighters grounded);
+a miss recovers through age 22. Throws bypass guard, parry and spot dodge but
+cannot grab airborne or stunned fighters. A simultaneous landed strike against
+the grabber prevents the throw. Simultaneous valid throws break each other.
+
+At contact both fighters become locked. The defender can break immediately
+on contact or during any of the following five ticks using guard + a **fresh**
+heavy press. Holding heavy before the break does not count. A break inflicts
+no damage and locks both fighters for ten subsequent ticks. An unbroken throw
+deals 120 damage, locks the attacker for 12 subsequent ticks and knocks the
+defender down for 18 ticks followed by six wakeup ticks. Knockdown and wakeup
+are invulnerable to strikes and throws, with no action until the next tick.
+The round clock continues, and any unresolved throw is canceled on expiration.
+
+Spot dodge (guard + fresh jump, grounded and standing) lasts 16 ticks; ages
+2–6 evade strikes but not throws. It does not change lateral position. Startup
+and recovery are vulnerable. All durations and damage remain provisional;
+there is no grounded attack or free-form 3D sidestep.
+
+The pending throw attacker and break countdown are included in rollback state
+and diagnostic checksums. The native bridge exposes them in throw_status()
+and the HUD shows a break prompt plus debug poses for knockdown/wakeup.
+
+Reference for terminology: [Fighting Game Glossary](https://glossary.infil.net/).
+Only generic mechanics were studied; no source or assets were copied.
