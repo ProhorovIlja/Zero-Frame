@@ -8,6 +8,11 @@ impl Session {
     pub fn new(state: State, capacity: usize) -> Self { Self { state, frame: 0, capacity, history: VecDeque::new() } }
     pub fn state(&self) -> State { self.state }
     pub fn frame(&self) -> u64 { self.frame }
+    /// State before input frame n, or the current state at the current boundary.
+    pub fn state_at(&self, frame: u64) -> Option<State> {
+        if frame == self.frame { Some(self.state) }
+        else { self.history.iter().find(|e| e.0 == frame).map(|e| e.1) }
+    }
     pub fn advance(&mut self, input: [u8;2]) -> Result<(),Error> {
         let next = self.frame.checked_add(1).ok_or(Error::Overflow)?;
         self.history.push_back((self.frame,self.state,input));
