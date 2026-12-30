@@ -3,6 +3,8 @@ extends Node2D
 const Arena3D = preload("res://arena_3d.gd")
 var arena: Node
 var view_3d := true
+var effects_enabled := true
+const CombatFX = preload("res://combat_fx.gd")
 var core: Object
 var snapshot := PackedInt32Array()
 var paused := false
@@ -81,9 +83,11 @@ func _ready() -> void:
 			return
 	for arg in OS.get_cmdline_user_args():
 		if arg == "--view=2d": view_3d = false
+		if arg == "--fx=off": effects_enabled = false
 	arena = Arena3D.new()
 	add_child(arena)
 	arena.set_enabled(view_3d)
+	arena.set_fx_enabled(effects_enabled)
 	snapshot = core.snapshot()
 	queue_redraw()
 
@@ -124,6 +128,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if event.physical_keycode == KEY_Z:
 		view_3d = not view_3d
 		arena.set_enabled(view_3d)
+		queue_redraw()
+		return
+	if event.physical_keycode == KEY_Y:
+		effects_enabled = not effects_enabled
+		arena.set_fx_enabled(effects_enabled)
 		queue_redraw()
 		return
 	if direct_link:
@@ -317,6 +326,21 @@ func _draw() -> void:
 					draw_arc(pos-Vector2(0,45),38,0,TAU,32,COL[i],2)
 				if frames[i*2+1] == 12:
 					draw_arc(pos-Vector2(0,45),45,0,TAU,32,COL[i],3)
+	if effects_enabled and not view_3d:
+		var impacts: PackedInt32Array = core.impact_data()
+		for lane in range(4):
+			var eb := lane*6
+			if impacts[eb] == 0: continue
+			var age := float(impacts[eb+1])/maxf(1.0,float(impacts[eb+5]))
+			var center := Vector2(640+impacts[eb+2]*0.55,560-impacts[eb+3]*0.85)
+			var color := CombatFX.tint(impacts[eb])
+			color.a = 1.0-age
+			var radius := 9.0+age*28.0
+			draw_arc(center,radius,0,TAU,24,color,2.0,true)
+			for ray in range(8):
+				var angle := TAU*float(ray)/8.0+float(impacts[eb])*0.17
+				var direction := Vector2(cos(angle)*impacts[eb+4],sin(angle))
+				draw_line(center+direction*radius,center+direction*(radius+8.0*(1.0-age)),color,2.0,true)
 	if show_ranges:
 		# Current authoritative volumes; Y is up in Rust and down in Godot.
 		var boxes: PackedInt32Array = core.collision_boxes()
@@ -338,8 +362,8 @@ func _draw() -> void:
 	var hold: PackedInt32Array = core.throw_status()
 	if hold[0] >= 0:
 		draw_string(font, Vector2(480,215),"P%d: BREAK THROW (%d ticks)" % [2-hold[0],hold[1]],0,-1,22,Color.WHITE)
-	var controls := "Z view | P1 A/D W F/E G S | P2 arrows K/J L | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
-	if direct_link: controls = "Z view | A/D W F/E G S or pad | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
+	var controls := "Z view Y FX | P1 A/D W F/E G S | P2 arrows K/J L | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
+	if direct_link: controls = "Z view Y FX | A/D W F/E G S or pad | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
 	draw_string(font,Vector2(64,588),"D,DF,F+Heavy or F,D,DF+Heavy: forward | D,DB,B+Light or hold B/DB 30f, F+Light: back",0,-1,16,Color("#aabdc8"))
 	var style_hint := "Modern: Q / U / pad LB = forward special; back + Special = back special (80% damage)"
 	if not direct_link and not latency_lab: style_hint += " | F1/F4 style | B/V profile + reset"
