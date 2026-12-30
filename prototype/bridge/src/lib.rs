@@ -3,14 +3,16 @@ use godot::prelude::*;
 use zero_frame_core::matchplay::{self,MatchSet};
 use zero_frame_core::{State,appearance::{self,Appearance},profiles::{self,Profile},controls::{self,Style}, moveset::{self,Moveset}, peer::LatencyLab, training::{Lab,DummyMode}, transport::{LoopbackLink,Error as NetError}};
 
-enum Mode { Local(Lab), Simulated(LatencyLab), Direct(LoopbackLink) }
+use zero_frame_core::practice::{Practice,BotMode};
+
+enum Mode { Practice(Practice), Local(Lab), Simulated(LatencyLab), Direct(LoopbackLink) }
 impl Mode {
     fn new(simulated: bool,pair:[Moveset;2],styles:[Style;2],profiles:[Profile;2],appearance:[Appearance;2]) -> Self {
         if simulated { Self::Simulated(LatencyLab::new(State::with_appearance(pair,styles,profiles,appearance))) }
         else { Self::Local(Lab::with_appearance(pair,styles,profiles,appearance)) }
     }
     fn state(&self) -> State {
-        match self { Self::Local(s) => s.state(), Self::Simulated(l) => l.peer().state(), Self::Direct(l) => l.endpoint().peer().state() }
+        match self { Self::Practice(p)=>p.state(), Self::Local(s) => s.state(), Self::Simulated(l) => l.peer().state(), Self::Direct(l) => l.endpoint().peer().state() }
     }
 }
 
@@ -35,6 +37,7 @@ impl CombatBridge {
     fn step(&mut self, p1: i64, p2: i64) -> bool {
         if !(0..=i64::from(zero_frame_core::INPUT_MASK)).contains(&p1) || !(0..=i64::from(zero_frame_core::INPUT_MASK)).contains(&p2) { return false; }
         match &mut self.mode {
+            Mode::Practice(p)=>p.step(p1 as u8),
             Mode::Local(s) => {
                 if self.match_set.as_ref().is_some_and(|m|m.status()[6]!=0) {return true;}
                 let ok=s.step([p1 as u8,p2 as u8]).is_ok();
@@ -54,16 +57,37 @@ impl CombatBridge {
     #[func]
     fn reset(&mut self) {
         match &mut self.mode {
+            Mode::Practice(p)=>p.reset(),
             Mode::Local(l)=>{l.reset(); if let Some(m)=&mut self.match_set {m.reset();}},
             Mode::Simulated(_)=>self.mode=Mode::new(true,self.mode.state().movesets(),self.mode.state().styles(),self.mode.state().profiles(),self.mode.state().appearances()),
             Mode::Direct(_)=>{},
         }
     }
 
+    #[func]
+    fn begin_practice(&mut self)->bool {
+        if self.match_set.is_some() || !matches!(self.mode,Mode::Local(_)) {return false;}
+        self.mode=Mode::Practice(Practice::default());true
+    }
+    #[func]
+    fn practice_set_bot(&mut self,id:i64)->bool {
+        let Some(mode)=u8::try_from(id).ok().and_then(BotMode::from_id) else{return false;};
+        let Mode::Practice(p)=&mut self.mode else{return false;};p.set_mode(mode);true
+    }
+    #[func]
+    fn practice_set_modern(&mut self,enabled:bool)->bool {
+        let Mode::Practice(p)=&mut self.mode else{return false;};
+        p.set_style(if enabled {Style::Modern}else{Style::Classic});true
+    }
+    #[func]
+    fn practice_status(&self)->PackedInt32Array {
+        match &self.mode {Mode::Practice(p)=>PackedInt32Array::from(p.status().as_slice()),_=>PackedInt32Array::new()}
+    }
+
     // Changing the lab mode always starts a new match.
     #[func]
     fn set_latency_lab(&mut self, enabled: bool) {
-        if self.match_set.is_none() && !matches!(self.mode,Mode::Direct(_)) { self.mode = Mode::new(enabled,self.mode.state().movesets(),self.mode.state().styles(),self.mode.state().profiles(),self.mode.state().appearances()); }
+        if self.match_set.is_none() && !matches!(self.mode,Mode::Direct(_)|Mode::Practice(_)) { self.mode = Mode::new(enabled,self.mode.state().movesets(),self.mode.state().styles(),self.mode.state().profiles(),self.mode.state().appearances()); }
     }
 
     #[func]
@@ -400,7 +424,7 @@ impl CombatBridge {
     #[func]
     fn start_loopback(&mut self, local_port:i64, remote_port:i64, session:i64, player:i64) -> bool {
         if self.match_set.is_some() {return false;}
-        if matches!(self.mode,Mode::Direct(_)) || !(1..=65535).contains(&local_port) ||
+        if matches!(self.mode,Mode::Direct(_)|Mode::Practice(_)) || !(1..=65535).contains(&local_port) ||
             !(1..=65535).contains(&remote_port) || session<=0 || !(0..=1).contains(&player) { return false; }
         match LoopbackLink::bind_with_appearance(local_port as u16,remote_port as u16,session as u64,player as u8,self.mode.state().movesets(),self.mode.state().styles(),self.mode.state().profiles(),self.mode.state().appearances()) {
             Ok(l) => { self.mode=Mode::Direct(l); true }
@@ -434,7 +458,7 @@ impl CombatBridge {
         match &mut self.mode {
             Mode::Local(_) => true,
             Mode::Simulated(l) => l.flush().is_ok(),
-            Mode::Direct(_) => false,
+            Mode::Direct(_) | Mode::Practice(_) => false,
         }
     }
 
@@ -442,6 +466,7 @@ impl CombatBridge {
     #[func]
     fn rollback_stats(&self) -> PackedInt64Array {
         let values = match &self.mode {
+            Mode::Practice(p)=>[3,p.state().tick as i64,p.state().tick as i64,0,0,0],
             Mode::Local(s) => [0,s.frame() as i64,s.frame() as i64,0,0,0],
             Mode::Simulated(l) => {
                 let p=l.peer();
