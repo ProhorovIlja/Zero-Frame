@@ -11,7 +11,7 @@ const MAX_CHECK_BACKLOG: u64 = 64;
 pub const MAX_LEAD: u64 = 8;
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 // Bump on incompatible combat rules, serialization or session protocol changes.
-const RULES_REVISION: u16 = 4;
+const RULES_REVISION: u16 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error { Configuration, Format, Context, Rules, AckAhead, Future, Conflict, Simulation, Desync, Checkpoint, Timeout }
@@ -333,7 +333,12 @@ mod tests {
     fn lossy_reordered_duplicate_exchange_converges_and_drains() {
         let (mut a,mut b)=pair();
         let mut trace=State::default();
-        for f in 0..900u64 { trace.step([input(0,f),input(1,f)]); }
+        for f in 0..900u64 {
+            trace.step([input(0,f),input(1,f)]);
+            if f==15 { assert_eq!(trace.hitstop,3); }
+            if f==16 { assert_eq!(trace.fighters[0].buffered,crate::combat::Move::Heavy); }
+            if f==25 { assert_eq!(trace.fighters[1].health,801); }
+        }
         let mut queue=Vec::<(u64,u8,Vec<u8>)>::new();
         let mut seq=0u64; let mut dropped=0; let mut duplicates=0;
         for tick in 0..4000u64 {
@@ -436,6 +441,8 @@ mod tests {
         assert!(link.check_timeout(start).is_err());
     }
     fn input(player:u8,f:u64)->u8 {
+        if f<12 {return if player==0 {RIGHT}else{LEFT};}
+        if f<50 {return if player==0 && f==12 {ATTACK}else if player==0 && f==16 {HEAVY}else{0};}
         if player==0 { if f%41==0 { GUARD|HEAVY } else if f%19==0 { ATTACK|CROUCH } else { RIGHT } }
         else { if f%29==0 { GUARD|JUMP } else if f%37==0 { GUARD|ATTACK } else if f%7==0 { GUARD|CROUCH } else { LEFT } }
     }
