@@ -2,7 +2,6 @@
 use crate::{rollback::Session, State};
 use std::collections::VecDeque;
 
-const MASK: u8 = crate::INPUT_MASK;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error { InvalidPlayer, InvalidCapacity, InvalidInput, Expired, Future, Conflict, WindowFull, Internal }
 
@@ -44,7 +43,7 @@ impl Peer {
         if self.local_player == 0 { [local,remote] } else { [remote,local] }
     }
     pub fn advance(&mut self, local: u8, remote: Option<u8>) -> Result<(), Error> {
-        if local & !MASK != 0 || remote.is_some_and(|b| b & !MASK != 0) { return Err(Error::InvalidInput); }
+        if !self.state().styles()[self.local_player].accepts(local) || remote.is_some_and(|b| !self.state().styles()[1-self.local_player].accepts(b)) { return Err(Error::InvalidInput); }
         if self.history.len() == self.capacity && self.history.front().is_some_and(|e| e.remote.is_none()) {
             return Err(Error::WindowFull);
         }
@@ -59,7 +58,7 @@ impl Peer {
     }
     /// Validate a retained input before a transport commits a received batch.
     pub fn validate_remote(&self, frame: u64, remote: u8) -> Result<(), Error> {
-        if remote & !MASK != 0 { return Err(Error::InvalidInput); }
+        if !self.state().styles()[1-self.local_player].accepts(remote) { return Err(Error::InvalidInput); }
         if frame >= self.frame() { return Err(Error::Future); }
         let entry = self.history.iter().find(|e| e.frame == frame).ok_or(Error::Expired)?;
         if entry.remote.is_some_and(|old| old != remote) { return Err(Error::Conflict); }
@@ -68,7 +67,7 @@ impl Peer {
     /// Accept an authoritative remote input for a previously simulated frame.
     /// Identical duplicates are harmless while retained; conflicts are rejected.
     pub fn receive(&mut self, frame: u64, remote: u8) -> Result<(), Error> {
-        if remote & !MASK != 0 { return Err(Error::InvalidInput); }
+        if !self.state().styles()[1-self.local_player].accepts(remote) { return Err(Error::InvalidInput); }
         if frame >= self.frame() { return Err(Error::Future); }
         let pos = self.history.iter().position(|e| e.frame == frame).ok_or(Error::Expired)?;
         if let Some(old) = self.history[pos].remote {
@@ -107,7 +106,7 @@ impl LatencyLab {
     }
     pub fn peer(&self) -> &Peer { &self.peer }
     pub fn step(&mut self, p1: u8, p2: u8) -> Result<(), Error> {
-        if (p1 | p2) & !MASK != 0 { return Err(Error::InvalidInput); }
+        if !self.peer.state().accepts([p1,p2]) { return Err(Error::InvalidInput); }
         let frame = self.peer.frame();
         self.deliver_due()?;
         self.peer.advance(p1,None)?;
