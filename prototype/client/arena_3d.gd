@@ -17,6 +17,79 @@ var shadow_discs: Array[MeshInstance3D] = []
 var last_tick := -1
 const CombatFX = preload("res://combat_fx.gd")
 var effects: Node3D
+var mannequins: Array[Node3D] = []
+var animators: Array[AnimationPlayer] = []
+var mannequin_enabled := false
+
+# Optional CC0 presentation. Authoritative positions, contacts and timing stay in Rust.
+func enable_mannequin() -> bool:
+	var path := "res://assets/UAL1_Standard.glb"
+	var packed: PackedScene
+	if ResourceLoader.exists(path):
+		packed = load(path) as PackedScene
+	if packed == null: return false
+	for i in range(2):
+		var model := packed.instantiate() as Node3D
+		var players := model.find_children("*","AnimationPlayer",true,false)
+		if players.is_empty():
+			model.free()
+			for m in mannequins: m.free()
+			mannequins.clear()
+			animators.clear()
+			return false
+		rigs[i].add_child(model)
+		model.rotation.y = PI/2
+		model.scale = Vector3.ONE*0.82
+		for mesh in model.find_children("*","MeshInstance3D",true,false):
+			mesh.material_override = material(COLORS[i],0.15)
+		mannequins.append(model)
+		animators.append(players[0] as AnimationPlayer)
+		# Never allow imported animation to advance on its own.
+		animators[i].callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	mannequin_enabled = false
+	return true
+
+func toggle_mannequin() -> void:
+	if mannequins.size()==2: mannequin_enabled = not mannequin_enabled
+
+func sample_mannequin(i:int,phase:int,move:int,age:int,total:int,crouched:bool,airborne:bool,vx:int,bits:int,tick:int) -> void:
+	if mannequins.size()!=2: return
+	var model := mannequins[i]
+	var player := animators[i]
+	# Use the original rig for moves without a matching source clip. This avoids
+	# substituting a punch for a sweep/throw or obscuring the guard state.
+	var supported := (phase in [0,1,2,3,4,8] and move in [0,1,2] and bits & 16 == 0)
+	model.visible = mannequin_enabled and supported
+	joints[i].rig.visible = not model.visible
+	if not model.visible: return
+	var clip := "Idle_Loop"
+	var progress := -1.0
+	if phase==8:
+		clip="Death01"
+		progress=1.0
+	elif phase==4:
+		clip="Hit_Chest"
+		progress=0.35
+	elif move==1 or move==2:
+		clip="Punch_Jab" if move==1 else "Punch_Cross"
+		progress=clampf(float(age)/maxi(total,1),0.0,1.0)
+	elif airborne:
+		clip="Jump_Loop"
+	elif crouched:
+		clip="Crouch_Idle_Loop" if vx==0 else "Crouch_Fwd_Loop"
+	elif vx!=0:
+		clip="Walk_Loop"
+	if not player.has_animation(clip): clip = clip.trim_suffix("_Loop")
+	if not player.has_animation(clip):
+		model.visible = false
+		joints[i].rig.visible = true
+		return
+	var duration := player.get_animation(clip).length
+	var time := fmod(float(tick)/60.0,duration) if progress<0.0 else duration*progress
+	if player.assigned_animation != clip:
+		player.play(clip)
+	player.seek(time,true)
+
 
 func _ready() -> void:
 	viewport = SubViewport.new()
@@ -242,6 +315,8 @@ func sync(core: Object) -> void:
 		shadow_discs[i].position = world_point(snap[base],0)+Vector3(0,0.017,0)
 		shadow_discs[i].scale = Vector3(scale_factor,1,scale_factor)
 		pose(i,frames[i*2+1],frames[fb],snap[base+3],frames[fb+6],frames[fb+7],crouch[i]!=0,snap[base+1]>0,motion[i*7]*facing,motion[i*7+1],snap[base],core.active_move_id(i),frames[i*2])
+
+		sample_mannequin(i,frames[i*2+1],frames[fb],snap[base+3],frames[fb+7],crouch[i]!=0,snap[base+1]>0,motion[i*7],frames[i*2],snap[0])
 
 	effects.sync(core)
 
