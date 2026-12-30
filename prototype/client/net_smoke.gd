@@ -1,6 +1,7 @@
 extends SceneTree
 # Manual, bounded, independent Godot client process against a second process.
 const TARGET := 180
+const CHECK_TARGET := 176
 var bridge: Object
 var reference: Object
 var linger := 0
@@ -37,7 +38,7 @@ func tick() -> void:
 		return
 	stats = bridge.rollback_stats()
 	var net: PackedInt64Array = bridge.net_stats()
-	if stats[1] == TARGET and stats[2] == TARGET and net[2] == TARGET and net[3] == 0:
+	if stats[1] == TARGET and stats[2] == TARGET and net[2] == TARGET and net[3] == 0 and net[5] == CHECK_TARGET and net[6] == CHECK_TARGET:
 		if bridge.checksum() != reference.checksum():
 			push_error("Authoritative checksum mismatch")
 			quit(6)
@@ -45,5 +46,5 @@ func tick() -> void:
 		linger += 1
 		# Keep acknowledging briefly to allow the other process to drain.
 		if linger == 20:
-			print("NET_CLIENT_PASS player=%d frames=%d checksum=%s corrections=%d rejected=%d" % [net[1],stats[1],bridge.checksum(),stats[3],net[4]])
+			print("NET_CLIENT_PASS player=%d frames=%d checksum=%s corrections=%d rejected=%d checked=%d peer_checked=%d" % [net[1],stats[1],bridge.checksum(),stats[3],net[4],net[5],net[6]])
 			quit(0)
