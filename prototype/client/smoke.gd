@@ -92,6 +92,20 @@ func _initialize() -> void:
 	for i in range(2): c.step(0,0)
 	ok = check(c.snapshot()[9] == 1000 and c.frame_data()[6] == 8 and c.frame_data()[14] == 9,"spot dodge") and ok
 	if ok: print("THROW_DODGE_SMOKE=PASS")
+	# Ground and airborne dash, expiry and landing recharge.
+	c.reset()
+	c.step(1,0); c.step(0,0); c.step(1,0)
+	ok = check(c.movement_data()[1] == 2 and c.movement_data()[2] == 7 and c.snapshot()[2] == -120,"backdash") and ok
+	for i in range(7): c.step(0,0)
+	ok = check(c.movement_data()[1] == 0 and c.snapshot()[2] == -204,"backdash distance") and ok
+	c.step(8,0); c.step(2,0); c.step(0,0); c.step(2,0)
+	ok = check(c.movement_data()[1] == 3 and c.movement_data()[2] == 5 and c.movement_data()[6] == 1,"air dash") and ok
+	for i in range(5): c.step(0,0)
+	c.step(1,0); c.step(0,0); c.step(1,0)
+	ok = check(c.movement_data()[1] == 0 and c.movement_data()[6] == 1,"one dash per jump") and ok
+	for i in range(40): c.step(0,0)
+	ok = check(c.snapshot()[3] == 0 and c.movement_data()[6] == 0,"landing restores dash") and ok
+	if ok: print("MOBILITY_SMOKE=PASS")
 	# Compare the full native state, not just displayed coordinates.
 	var local: Object = ClassDB.instantiate("CombatBridge")
 	c.set_latency_lab(true)
@@ -101,9 +115,14 @@ func _initialize() -> void:
 		if i < 50:
 			a = 2 if i < 12 else (4 if i == 12 else (32 if i == 16 else 0))
 			b = 1 if i < 12 else 0
+		elif i < 85:
+			a = 1 if i == 50 or i == 52 else (8 if i == 62 else (2 if i == 63 or i == 65 else 0))
+			b = 0
 		ok = check(local.step(a,b) and c.step(a,b), "latency step") and ok
 		if i == 25:
 			ok = check(local.snapshot()[9] == 801,"latency reference exercises hitstop combo") and ok
+		if i == 52 or i == 65:
+			ok = check(local.movement_data()[1] == (2 if i == 52 else 3),"latency reference exercises dash") and ok
 	ok = check(c.flush_latency_lab(), "latency drain") and ok
 	var stats: PackedInt64Array = c.rollback_stats()
 	ok = check(c.checksum() == local.checksum() and stats[1] == 600 and stats[2] == 600 and stats[3] > 0 and stats[5] == 0, "rollback convergence") and ok
