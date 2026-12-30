@@ -8,6 +8,8 @@ var direct_link := false
 var simulation_error := false
 var notice := ""
 var show_ranges := false
+var selected_slot := 0
+const SLOT_NAMES := ["Light","Heavy","Low","Sweep","Ground"]
 const ReplayStore = preload("res://replay_store.gd")
 const PHASES := ["idle","startup","active","recovery","hitstun","blockstun","parried","grabbed","knockdown","wakeup","throw recovery","throw break","escape startup","escape recovery","escape recoil"]
 const MOVES := ["—","light","overhead","low","parry","throw","dodge","sweep","ground strike"]
@@ -23,6 +25,20 @@ func _ready() -> void:
 		get_tree().quit(1)
 		return
 	core = ClassDB.instantiate("CombatBridge")
+	for arg in OS.get_cmdline_user_args():
+		if not arg.begins_with("--loadouts="): continue
+		var ids := PackedInt32Array()
+		var fields := arg.trim_prefix("--loadouts=").split(",")
+		for field in fields:
+			if not field.is_valid_int() or int(field) < 0 or int(field) > 255:
+				push_error("Loadouts require ten valid strike IDs")
+				get_tree().quit(2)
+				return
+			ids.append(int(field))
+		if not core.configure_loadouts(ids):
+			push_error("Invalid loadout pair / incompatible strike slot")
+			get_tree().quit(2)
+			return
 	for arg in OS.get_cmdline_user_args():
 		if not arg.begins_with("--net="): continue
 		var fields := arg.trim_prefix("--net=").split(",")
@@ -120,6 +136,23 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				if paused and not simulation_error: advance_frame()
 			KEY_H:
 				show_ranges = not show_ranges
+			KEY_F12:
+				selected_slot = (selected_slot + 1) % SLOT_NAMES.size()
+			KEY_F10, KEY_F11:
+				if info[0] != 0:
+					notice = "Exit playback (R) before changing strikes"
+				else:
+					var player := 0 if event.physical_keycode == KEY_F10 else 1
+					var ids: PackedInt32Array = core.loadouts()
+					var index := player*5 + selected_slot
+					ids[index] = core.next_strike_id(ids[index])
+					# Explicit local shortcut starts a new round, not a mid-round edit.
+					core.reset()
+					if core.configure_loadouts(ids):
+						notice = "P%d %s selected — new round" % [player+1,core.strike_name(ids[index])]
+						paused = true
+						simulation_error = false
+					else: notice = "Loadout change rejected"
 		snapshot = core.snapshot()
 		queue_redraw()
 
@@ -148,7 +181,10 @@ func _draw() -> void:
 		var charge := "spent" if escape[eb] == 0 else ("queued" if escape[eb+2] != 0 else ("ready — Guard+Jump" if escape[eb+1] != 0 else "charged"))
 		draw_string(font,Vector2(barx+240,61),"Escape: %s" % charge,0,-1,15,COL[i])
 		var fb := 4+i*8
-		draw_string(font,Vector2(barx,110),"P%d HP %d | %s %d | %s" % [i+1,hp,PHASES[frames[i*2+1]],snapshot[base+3],MOVES[frames[fb]]],0,-1,18,COL[i])
+		var move_name: String = MOVES[frames[fb]]
+		var move_id: int = core.active_move_id(i)
+		if move_id >= 0: move_name = core.strike_name(move_id)
+		draw_string(font,Vector2(barx,110),"P%d HP %d | %s %d | %s" % [i+1,hp,PHASES[frames[i*2+1]],snapshot[base+3],move_name],0,-1,18,COL[i])
 		draw_string(font,Vector2(barx,131),"Stun %d | last %s | received combo %d/%d | input %03d" % [frames[fb+1],RESULTS[frames[fb+2]],frames[fb+3],frames[fb+4],frames[i*2]],0,-1,14,COL[i])
 		if show_ranges and buffer[1+i*2] != 0:
 			draw_string(font,Vector2(barx,193),"Buffered: %s (%d)" % [MOVES[buffer[1+i*2]],buffer[2+i*2]],0,-1,15,COL[i])
@@ -193,6 +229,9 @@ func _draw() -> void:
 		draw_string(font, Vector2(480,215),"P%d: BREAK THROW (%d ticks)" % [2-hold[0],hold[1]],0,-1,22,Color.WHITE)
 	var controls := "P1 A/D W F/E G S | P2 arrows K/J L | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
 	if direct_link: controls = "A/D W F/E G S or pad | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
+	if not direct_link and not latency_lab:
+		var ids: PackedInt32Array = core.loadouts()
+		draw_string(font,Vector2(64,634),"Slot %s: P1 %s / P2 %s | F12 select slot • F10/F11 change + reset" % [SLOT_NAMES[selected_slot],core.strike_name(ids[selected_slot]),core.strike_name(ids[5+selected_slot])],0,-1,16,Color("#aabdc8"))
 	draw_string(font,Vector2(64,658),"Crouch+Heavy: sweep | Light+Heavy: ground strike | Downed: Jump or direction+Jump to rise",0,-1,16,Color("#aabdc8"))
 	draw_string(font,Vector2(64,681),controls,0,-1,17,Color("#aabdc8"))
 	var stats: PackedInt64Array = core.rollback_stats()
