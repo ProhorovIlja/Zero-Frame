@@ -11,7 +11,7 @@ const MAX_CHECK_BACKLOG: u64 = 64;
 pub const MAX_LEAD: u64 = 8;
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 // Bump on incompatible combat rules, serialization or session protocol changes.
-const RULES_REVISION: u16 = 14;
+const RULES_REVISION: u16 = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error { Configuration, Format, Context, Rules, AckAhead, Future, Conflict, Simulation, Desync, Checkpoint, Timeout }
