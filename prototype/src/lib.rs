@@ -6,6 +6,7 @@ pub mod geometry;
 pub mod commands;
 pub mod controls;
 pub mod profiles;
+pub mod effects;
 use profiles::Profile;
 use moveset::Moveset;
 use movement::Motion;
@@ -94,12 +95,12 @@ impl Fighter {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThrowHold { pub attacker:u8, pub remaining:u8 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct State { pub tick:u32,pub remaining:u32,pub fighters:[Fighter;2],pub throw_hold:Option<ThrowHold>,pub hitstop:u8 }
+pub struct State { pub tick:u32,pub remaining:u32,pub fighters:[Fighter;2],pub throw_hold:Option<ThrowHold>,pub hitstop:u8,pub impacts:[effects::Impact;effects::COUNT] }
 impl Default for State {
     fn default() -> Self {
         let f = Fighter { x:-100,y:0,vy:0,health:1000,age:0,facing:1,previous:0,
             action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0,buffered:Move::None,buffer_left:0,buffer_cancel:false,motion:Motion::default(),ground_hit:false,rise_dir:0,escape_available:true,escape_queued:false,moveset:Moveset::default(),crouched:false,contact_age:0,command:commands::Command::default(),style:controls::Style::Classic,profile:Profile::Balanced,action_shortcut:false,buffer_shortcut:false };
-        Self { tick:0,remaining:ROUND_TICKS,fighters:[f,Fighter { x:100,facing:-1,..f }],throw_hold:None,hitstop:0 }
+        Self { tick:0,remaining:ROUND_TICKS,fighters:[f,Fighter { x:100,facing:-1,..f }],throw_hold:None,hitstop:0,impacts:[effects::Impact::default();effects::COUNT] }
     }
 }
 impl State {
@@ -115,9 +116,9 @@ impl State {
     pub fn accepts(&self,input:[u8;2])->bool {self.fighters.iter().zip(input).all(|(f,b)|f.style.accepts(b))}
     pub fn profiles(&self)->[Profile;2] {self.fighters.map(|f|f.profile)}
     pub fn reset(&mut self) { *self = Self::with_profiles(self.movesets(),self.styles(),self.profiles()); }
-    /// Canonical encoding v15 includes all combat state, independent of struct padding.
+    /// Canonical encoding v16 includes all combat state, independent of struct padding.
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        let mut b=vec![15];
+        let mut b=vec![16];
         b.extend(self.tick.to_le_bytes()); b.extend(self.remaining.to_le_bytes());
         b.push(self.hitstop);
         b.extend(self.throw_hold.map_or([0,0,0],|h|[1,h.attacker,h.remaining]));
@@ -134,6 +135,7 @@ impl State {
             b.extend(f.command.canonical());
             b.extend([f.style as u8,f.profile as u8,u8::from(f.action_shortcut),u8::from(f.buffer_shortcut)]);
         }
+        for impact in self.impacts {b.extend(impact.canonical());}
         b
     }
     /// Diagnostic checksum, not a cryptographic integrity mechanism.
@@ -309,6 +311,8 @@ impl State {
         for (i,contact) in contacts.into_iter().enumerate() {
             let Some((data,result))=contact else {continue};
             let defender=1-i;
+            let (x,y)=effects::contact_point(&current[i],&current[defender]);
+            self.impacts[i]=effects::Impact::new(result,self.tick+1,x,y,current[i].facing);
             self.hitstop=self.hitstop.max(combat::impact_stop(current[i].action,result));
             self.fighters[i].result=result;
             match result {
@@ -348,6 +352,14 @@ impl State {
                 _=>{}
             }
         }
+        // Separate presentation lanes preserve a simultaneous strike and pulse.
+        for (i,outcome) in escapes.iter().copied().enumerate() {
+            if let Some(kind)=outcome {
+                let (x,y)=if kind==ResultKind::EscapeWhiff {(current[i].x,current[i].y+48)}
+                    else {effects::midpoint(&current[i],&current[1-i])};
+                self.impacts[2+i]=effects::Impact::new(kind,self.tick+1,x,y,current[i].facing);
+            }
+        }
         // Outcomes are fixed before mutation. If both pulses connect,
         // both recover and separation occurs only once.
         if escapes.iter().any(|e|*e==Some(ResultKind::EscapeSuccess)) {
@@ -377,6 +389,8 @@ impl State {
                 self.break_throw();
             } else {
                 self.throw_hold=Some(ThrowHold {attacker:attacker as u8,remaining:combat::THROW_BREAK_TICKS});
+                let (x,y)=effects::midpoint(&current[attacker],&current[defender]);
+                self.impacts[2+attacker]=effects::Impact::new(ResultKind::ThrowPending,self.tick+1,x,y,current[attacker].facing);
                 for fighter in &mut self.fighters {
                     fighter.apply_stun(Stun::Grabbed,combat::THROW_BREAK_TICKS);
                     fighter.result=ResultKind::ThrowPending;
@@ -387,7 +401,10 @@ impl State {
     }
 
     fn break_throw(&mut self) {
+        let attacker=self.throw_hold.map_or(0,|h|usize::from(h.attacker));
         self.throw_hold=None;
+        let (x,y)=effects::midpoint(&self.fighters[0],&self.fighters[1]);
+        self.impacts[2+attacker]=effects::Impact::new(ResultKind::ThrowBroken,self.tick+1,x,y,self.fighters[attacker].facing);
         for fighter in &mut self.fighters {
             fighter.apply_stun(Stun::ThrowBreak,combat::THROW_BREAK_RECOVERY);
             fighter.result=ResultKind::ThrowBroken;
@@ -407,6 +424,8 @@ impl State {
             return;
         }
         self.throw_hold=None;
+        let (x,y)=effects::midpoint(&self.fighters[attacker],&self.fighters[defender]);
+        self.impacts[2+attacker]=effects::Impact::new(ResultKind::ThrowHit,self.tick+1,x,y,self.fighters[attacker].facing);
         self.fighters[attacker].apply_stun(Stun::ThrowRecovery,combat::THROW_RECOVERY);
         self.fighters[attacker].result=ResultKind::ThrowHit;
         let victim=&mut self.fighters[defender];
@@ -418,6 +437,7 @@ impl State {
 
     fn advance_clock(&mut self) {
         self.tick+=1; self.remaining-=1;
+        for impact in &mut self.impacts {if impact.age(self.tick).is_none(){*impact=effects::Impact::default();}}
         if self.remaining==0 || self.fighters.iter().any(|f| f.health==0) {
             self.hitstop=0;
             for f in &mut self.fighters { f.clear_buffer(); f.motion.interrupt(); f.command.clear(); f.rise_dir=0; f.escape_queued=false; }
