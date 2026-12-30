@@ -5,23 +5,28 @@ use crate::combat::{Move,MoveData,Level,KNOCKDOWN_TICKS,GROUND_DAMAGE};
 pub const SLOT_COUNT:usize=5;
 pub const SLOTS:[Move;SLOT_COUNT]=[Move::Light,Move::Heavy,Move::Low,Move::Sweep,Move::GroundStrike];
 
+/// Local active-frame geometry: tip adjustment relative to nominal reach,
+/// plus vertical interval. Each entry is one unfrozen tick.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub struct StrikeDef {pub id:u8,pub slot:Move,pub name:&'static str,pub data:MoveData}
-const fn entry(id:u8,slot:Move,name:&'static str,active:u8,total:u8,damage:u16,range:u32,hitstun:u8,blockstun:u8,level:Level)->StrikeDef {
-    StrikeDef{id,slot,name,data:MoveData{active,total,damage,range,hitstun,blockstun,level}}
+pub struct StrikeFrame {pub tip_delta:i32,pub bottom:i32,pub top:i32}
+const fn frame(tip_delta:i32,bottom:i32,top:i32)->StrikeFrame {StrikeFrame{tip_delta,bottom,top}}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct StrikeDef {pub id:u8,pub slot:Move,pub name:&'static str,pub data:MoveData,pub frames:&'static [StrikeFrame]}
+const fn entry(id:u8,slot:Move,name:&'static str,active:u8,total:u8,damage:u16,range:u32,hitstun:u8,blockstun:u8,level:Level,frames:&'static [StrikeFrame])->StrikeDef {
+    StrikeDef{id,slot,name,data:MoveData{active,active_ticks:frames.len() as u8,total,damage,range,hitstun,blockstun,level},frames}
 }
 /// Stable IDs; do not reorder or reuse without changing the combat revision.
 pub const CATALOG:[StrikeDef;10]=[
-    entry(0,Move::Light,"Quick jab",4,12,80,120,10,6,Level::Mid),
-    entry(1,Move::Light,"Long straight",5,15,75,145,10,6,Level::Mid),
-    entry(2,Move::Heavy,"High hammer",7,24,140,145,18,10,Level::Overhead),
-    entry(3,Move::Heavy,"Close elbow",6,22,110,105,16,8,Level::Overhead),
-    entry(4,Move::Low,"Low poke",5,18,65,105,12,7,Level::Low),
-    entry(5,Move::Low,"Long low kick",6,20,55,130,12,7,Level::Low),
-    entry(6,Move::Sweep,"Wide sweep",8,19,90,110,KNOCKDOWN_TICKS,10,Level::Low),
-    entry(7,Move::Sweep,"Short sweep",7,20,80,90,KNOCKDOWN_TICKS,9,Level::Low),
-    entry(8,Move::GroundStrike,"Ground palm",4,18,GROUND_DAMAGE,105,0,0,Level::Grounded),
-    entry(9,Move::GroundStrike,"Ground heel",5,21,55,95,0,0,Level::Grounded),
+    entry(0,Move::Light,"Quick jab",4,12,80,120,10,6,Level::Mid,&[frame(0,38,68),frame(-4,40,66)]),
+    entry(1,Move::Light,"Long straight",5,15,75,145,10,6,Level::Mid,&[frame(0,44,70),frame(0,42,72),frame(-12,39,66)]),
+    entry(2,Move::Heavy,"High hammer",7,24,140,145,18,10,Level::Overhead,&[frame(0,42,106),frame(0,30,87),frame(-15,22,65)]),
+    entry(3,Move::Heavy,"Close elbow",6,22,110,105,16,8,Level::Overhead,&[frame(0,34,82),frame(-6,30,75)]),
+    entry(4,Move::Low,"Low poke",5,18,65,105,12,7,Level::Low,&[frame(0,6,28),frame(-5,8,26)]),
+    entry(5,Move::Low,"Long low kick",6,20,55,130,12,7,Level::Low,&[frame(0,4,26),frame(0,6,28),frame(-14,8,23)]),
+    entry(6,Move::Sweep,"Wide sweep",8,19,90,110,KNOCKDOWN_TICKS,10,Level::Low,&[frame(0,0,24),frame(-4,0,22),frame(-12,0,20)]),
+    entry(7,Move::Sweep,"Short sweep",7,20,80,90,KNOCKDOWN_TICKS,9,Level::Low,&[frame(0,0,22),frame(-4,0,21)]),
+    entry(8,Move::GroundStrike,"Ground palm",4,18,GROUND_DAMAGE,105,0,0,Level::Grounded,&[frame(0,0,18),frame(-6,0,16)]),
+    entry(9,Move::GroundStrike,"Ground heel",5,21,55,95,0,0,Level::Grounded,&[frame(0,0,12),frame(-4,0,16),frame(-10,0,14)]),
 ];
 pub fn definition(id:u8)->Option<StrikeDef> {CATALOG.get(usize::from(id)).copied().filter(|d|d.id==id)}
 pub fn next_id(id:u8)->Option<u8>{
