@@ -6,10 +6,10 @@
 pub enum Move { #[default] None=0, Light=1, Heavy=2, Low=3, Parry=4, Throw=5, Dodge=6, Sweep=7, GroundStrike=8 }
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Stun { #[default] None=0, Hit=1, Block=2, Parried=3, Grabbed=4, Knockdown=5, Wakeup=6, ThrowRecovery=7, ThrowBreak=8 }
+pub enum Stun { #[default] None=0, Hit=1, Block=2, Parried=3, Grabbed=4, Knockdown=5, Wakeup=6, ThrowRecovery=7, ThrowBreak=8, EscapeStartup=9, EscapeRecovery=10, EscapeRecoil=11 }
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ResultKind { #[default] None=0, Hit=1, Blocked=2, Parried=3, ParrySuccess=4, ThrowPending=5, ThrowHit=6, ThrowBroken=7, Dodged=8, DodgeSuccess=9, GroundHit=10 }
+pub enum ResultKind { #[default] None=0, Hit=1, Blocked=2, Parried=3, ParrySuccess=4, ThrowPending=5, ThrowHit=6, ThrowBroken=7, Dodged=8, DodgeSuccess=9, GroundHit=10, EscapeStart=11, EscapeSuccess=12, EscapeBlocked=13, EscapeWhiff=14, EscapeInterrupted=15, EscapeRecoil=16 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level { Mid, Overhead, Low, Grounded }
 
@@ -27,6 +27,19 @@ pub const RISE_ROLL_SPEED: i32 = 9;
 pub const GROUND_DAMAGE: u16 = 45;
 pub const GROUNDSTOP_TICKS: u8 = 2;
 pub const DODGE_TOTAL: u8 = 16;
+// Experimental one-charge defensive resource; not final meter policy.
+pub const ESCAPE_MIN_HITS:u8=2;
+pub const ESCAPE_STARTUP:u8=3;
+pub const ESCAPE_MIN_STUN:u8=4;
+pub const ESCAPE_RANGE:u32=140;
+pub const ESCAPE_PUSH:i32=48;
+pub const ESCAPE_SUCCESS_RECOVERY:u8=10;
+pub const ESCAPE_FAIL_RECOVERY:u8=18;
+
+pub fn escape_edge(bits:u8,previous:u8)->bool {
+    use crate::{GUARD,JUMP,CROUCH,ATTACK,HEAVY};
+    bits&GUARD!=0 && bits&(CROUCH|ATTACK|HEAVY)==0 && bits & !previous & JUMP!=0
+}
 // The slot survives five unfrozen ticks, including the capture tick.
 pub const BUFFER_TICKS: u8 = 5;
 pub const BLOCKSTOP_TICKS: u8 = 2;
@@ -82,7 +95,7 @@ impl Move {
 /// Phase index for the HUD. Parry ages 1–4 are active.
 pub fn phase(action:Move,age:u8,stun:Stun,stun_left:u8) -> u8 {
     if stun_left>0 {
-        return match stun { Stun::Hit=>4,Stun::Block=>5,Stun::Parried=>6,Stun::Grabbed=>7,Stun::Knockdown=>8,Stun::Wakeup=>9,Stun::ThrowRecovery=>10,Stun::ThrowBreak=>11,Stun::None=>0 };
+        return match stun { Stun::Hit=>4,Stun::Block=>5,Stun::Parried=>6,Stun::Grabbed=>7,Stun::Knockdown=>8,Stun::Wakeup=>9,Stun::ThrowRecovery=>10,Stun::ThrowBreak=>11,Stun::EscapeStartup=>12,Stun::EscapeRecovery=>13,Stun::EscapeRecoil=>14,Stun::None=>0 };
     }
     if action==Move::Parry { return if age<=4 { 2 } else { 3 }; }
     if action==Move::Throw { return if age<THROW_ACTIVE {1}else if age==THROW_ACTIVE {2}else{3}; }
@@ -670,6 +683,169 @@ mod tests {
         for &input in &decoded.inputs()[39..] {s.step(input);}
         assert_eq!(s.checksum(),decoded.final_checksum());
     }
+    fn combo()->State {
+        let mut s=strike(ATTACK,0);
+        s.step([HEAVY,0]);unfrozen(&mut s);
+        s.step([0,0]);for _ in 1..7 {s.step([0,0]);}
+        assert_eq!(s.fighters[1].health,801);assert_eq!(s.fighters[1].combo_hits,2);
+        s
+    }
+    fn escape_setup()->State {
+        let mut s=close();s.fighters[1].stun=Stun::Hit;s.fighters[1].stun_left=12;
+        s.fighters[1].combo_hits=2;s.fighters[1].combo_damage=199;s.fighters[1].health=801;s
+    }
+    #[test]
+    fn escape_from_real_combo_queues_during_stop_and_separates_without_damage() {
+        let mut s=combo();assert_eq!(s.hitstop,5);
+        let x=s.fighters.map(|f| f.x);
+        s.step([0,GUARD|JUMP]);
+        assert!(s.fighters[1].escape_queued);assert!(s.fighters[1].escape_available);
+        unfrozen(&mut s);assert_eq!(s.fighters[1].stun,Stun::Hit);
+        s.step([0,0]);assert_eq!(s.fighters[1].stun,Stun::EscapeStartup);
+        assert_eq!(s.fighters[1].stun_left,ESCAPE_STARTUP);assert!(!s.fighters[1].escape_available);
+        for _ in 0..ESCAPE_STARTUP {s.step([0,0]);}
+        assert_eq!(s.fighters[1].result,ResultKind::EscapeSuccess);
+        assert_eq!(s.fighters[0].result,ResultKind::EscapeRecoil);
+        assert_eq!(s.fighters.map(|f| f.health),[1000,801]);
+        assert_eq!(s.fighters.map(|f| f.x),[x[0]-ESCAPE_PUSH,x[1]+ESCAPE_PUSH]);
+        assert_eq!(s.fighters.map(|f| f.stun_left),[ESCAPE_SUCCESS_RECOVERY;2]);
+        assert!(!s.fighters[1].escape_queued);assert!(s.fighters[0].escape_available);
+        for _ in 0..ESCAPE_SUCCESS_RECOVERY {s.step([0,0]);}
+        assert!(s.fighters.iter().all(|f|f.stun==Stun::None));
+    }
+    #[test]
+    fn escape_is_explicit_and_needs_two_hits_remaining_stun_and_charge() {
+        let mut s=strike(ATTACK,0);s.step([0,GUARD|JUMP]);
+        assert!(!s.fighters[1].escape_queued);unfrozen(&mut s);s.step([0,0]);
+        assert!(s.fighters[1].escape_available);
+        for (stun,hits,left,charge) in [(Stun::Block,2,12,true),(Stun::Hit,1,12,true),
+            (Stun::Hit,2,3,true),(Stun::Hit,2,12,false),(Stun::Knockdown,2,12,true),
+            (Stun::Grabbed,2,12,true),(Stun::Wakeup,2,6,true)] {
+            let mut s=escape_setup();s.fighters[1].stun=stun;s.fighters[1].combo_hits=hits;
+            s.fighters[1].stun_left=left;s.fighters[1].escape_available=charge;
+            s.step([0,GUARD|JUMP]);
+            assert_ne!(s.fighters[1].stun,Stun::EscapeStartup);
+            assert_eq!(s.fighters[1].escape_available,charge);
+        }
+        let mut s=escape_setup();s.fighters[1].health=1;s.step([0,0]);
+        assert!(s.fighters[1].escape_available);assert_eq!(s.fighters[1].stun,Stun::Hit);
+        let mut s=escape_setup();s.fighters[1].health=999;s.step([0,GUARD|JUMP]);
+        assert!(!s.fighters[1].escape_available);
+    }
+    #[test]
+    fn held_or_ambiguous_chord_does_not_spend_and_neutral_dodge_unchanged() {
+        let mut s=escape_setup();s.fighters[1].previous=GUARD|JUMP;s.step([0,GUARD|JUMP]);
+        assert!(s.fighters[1].escape_available);
+        for command in [GUARD|JUMP|ATTACK,GUARD|JUMP|HEAVY,GUARD|JUMP|CROUCH] {
+            let mut s=escape_setup();s.step([0,command]);assert!(s.fighters[1].escape_available);
+        }
+        let mut s=close();s.step([0,GUARD|JUMP]);
+        assert_eq!(s.fighters[1].action,Move::Dodge);assert!(s.fighters[1].escape_available);
+    }
+    #[test]
+    fn blocked_escape_spends_charge_and_is_punishable() {
+        let mut s=escape_setup();s.step([GUARD,GUARD|JUMP]);
+        for _ in 0..ESCAPE_STARTUP {s.step([GUARD,0]);}
+        assert_eq!(s.fighters[1].result,ResultKind::EscapeBlocked);
+        assert_eq!(s.fighters[1].stun_left,ESCAPE_FAIL_RECOVERY);
+        assert_eq!(s.fighters[0].stun,Stun::None);assert!(!s.fighters[1].escape_available);
+        s.step([ATTACK,GUARD]);for _ in 1..4 {s.step([0,GUARD]);}
+        assert_eq!(s.fighters[1].health,721);assert_eq!(s.fighters[1].stun,Stun::Hit);
+        assert_eq!(s.fighters[1].combo_hits,1);
+    }
+    #[test]
+    fn whiff_range_dodge_parry_and_protected_target() {
+        for kind in 0..4 {
+            let mut s=escape_setup();s.step([0,GUARD|JUMP]);
+            for _ in 1..ESCAPE_STARTUP {s.step([0,0]);}
+            match kind {
+                0=>s.fighters[0].x=-400,
+                1=>{s.fighters[0].action=Move::Dodge;s.fighters[0].age=2;},
+                2=>{s.fighters[0].action=Move::Parry;s.fighters[0].age=1;},
+                _=>{s.fighters[0].stun=Stun::Wakeup;s.fighters[0].stun_left=4;}
+            }
+            s.step([0,0]);assert_eq!(s.fighters[1].result,ResultKind::EscapeWhiff);
+            assert_eq!(s.fighters[1].stun_left,ESCAPE_FAIL_RECOVERY);assert!(!s.fighters[1].escape_available);
+            assert_eq!(s.fighters.map(|f|f.health),[1000,801]);
+        }
+    }
+    #[test]
+    fn interrupt_during_startup_or_on_pulse_preserves_combo_and_spends() {
+        for delay in 0..=ESCAPE_STARTUP {
+            let mut s=escape_setup();
+            for f in 0..=delay {
+                if f==delay {s.fighters[0].action=Move::Light;s.fighters[0].age=3;}
+                s.step([0,if f==0 {GUARD|JUMP}else{0}]);
+            }
+            assert_eq!(s.fighters[1].health,745); // third hit: 70% of light
+            assert_eq!(s.fighters[1].combo_hits,3);
+            assert_eq!(s.fighters[1].result,ResultKind::EscapeInterrupted);
+            assert_eq!(s.fighters[1].stun,Stun::Hit);
+            assert!(!s.fighters[1].escape_available);
+        }
+    }
+    #[test]
+    fn simultaneous_escapes_have_symmetric_single_separation() {
+        let mut s=escape_setup();s.fighters[0].stun=Stun::Hit;s.fighters[0].stun_left=12;s.fighters[0].combo_hits=2;
+        s.step([GUARD|JUMP,GUARD|JUMP]);for _ in 0..ESCAPE_STARTUP {s.step([0,0]);}
+        assert_eq!(s.fighters.map(|f|f.x),[-88,88]);
+        assert!(s.fighters.iter().all(|f| f.result==ResultKind::EscapeSuccess && !f.escape_available && f.stun_left==ESCAPE_SUCCESS_RECOVERY));
+    }
+    #[test]
+    fn air_escape_preserves_gravity_and_wall_clamps() {
+        let mut s=escape_setup();s.fighters[0].x=900;s.fighters[1].x=950;
+        for f in &mut s.fighters {f.y=60;f.vy=2;f.motion.air_used=true;}
+        s.step([0,GUARD|JUMP]);for _ in 0..ESCAPE_STARTUP {s.step([0,0]);}
+        assert_eq!(s.fighters[1].result,ResultKind::EscapeSuccess);
+        assert_eq!(s.fighters[0].x,852);assert_eq!(s.fighters[1].x,998);
+        assert!(s.fighters.iter().all(|f| f.y==56 && f.vy==-6 && f.motion.air_used));
+        let mut s=escape_setup();s.fighters[0].x=940;s.fighters[1].x=990;
+        s.step([0,GUARD|JUMP]);for _ in 0..ESCAPE_STARTUP {s.step([0,0]);}
+        assert_eq!(s.fighters[1].x,1000);assert_eq!(s.fighters[0].x,892);
+    }
+    #[test]
+    fn spent_charge_does_not_recharge_and_reset_restores_it() {
+        let mut s=escape_setup();s.step([0,GUARD|JUMP]);for _ in 0..ESCAPE_STARTUP {s.step([0,0]);}
+        for _ in 0..300 {s.step([0,0]);}
+        s.fighters[1].stun=Stun::Hit;s.fighters[1].stun_left=12;s.fighters[1].combo_hits=2;
+        s.step([0,GUARD|JUMP]);assert_eq!(s.fighters[1].stun,Stun::Hit);assert!(!s.fighters[1].escape_available);
+        s.reset();assert!(s.fighters.iter().all(|f| f.escape_available && !f.escape_queued));
+    }
+    #[test]
+    fn timer_clears_queued_escape_without_spending() {
+        let mut s=combo();s.remaining=1;s.step([0,GUARD|JUMP]);
+        assert_eq!(s.remaining,0);assert!(!s.fighters[1].escape_queued);assert!(s.fighters[1].escape_available);
+        let before=s;s.step([0,GUARD|JUMP]);assert_eq!(s,before);
+    }
+    #[test]
+    fn terminal_round_cannot_activate_or_finish_escape() {
+        let mut s=escape_setup();s.fighters[1].health=0;
+        assert!(!s.fighters[1].escape_ready());let before=s;s.step([0,GUARD|JUMP]);assert_eq!(s,before);
+        let mut s=escape_setup();s.remaining=2;s.step([0,GUARD|JUMP]);
+        assert!(!s.fighters[1].escape_available);s.step([0,0]);assert_eq!(s.remaining,0);
+        let before=s;for _ in 0..10 {s.step([0,0]);}assert_eq!(s,before);
+        assert_ne!(s.fighters[1].result,ResultKind::EscapeSuccess);
+    }
+    #[test]
+    fn late_rollback_reconstructs_queued_escape_and_replay_seek() {
+        use crate::rollback::Session;
+        let mut trace=vec![[RIGHT,LEFT];12];trace.push([ATTACK,0]);trace.extend([[0,0];3]);
+        trace.push([HEAVY,0]);trace.extend([[0,0];9]); // second hit at frame 25
+        trace.push([0,GUARD|JUMP]);trace.extend([[0,0];24]);
+        let replay=Replay::from_inputs(trace.clone()).unwrap();
+        let decoded=Replay::decode(&replay.encode()).unwrap();
+        let state=decoded.state_at(27).unwrap();
+        assert!(state.fighters[1].escape_queued);
+        assert_eq!(decoded.state_at(35).unwrap().fighters[1].result,ResultKind::EscapeSuccess);
+        let mut predicted=Session::new(State::default(),64);
+        for (i,&input) in trace.iter().enumerate(){predicted.advance(if i==26 {[0,0]}else{input}).unwrap();}
+        assert_ne!(predicted.state().checksum(),decoded.final_checksum());
+        predicted.correct(26,[0,GUARD|JUMP]).unwrap();
+        assert_eq!(predicted.state().checksum(),decoded.final_checksum());
+        let mut restored=state;
+        for &input in &decoded.inputs()[27..] {restored.step(input);}
+        assert_eq!(restored.checksum(),decoded.final_checksum());
+    }
     #[test]
     fn mixed_moves_rollback_and_replay_stay_deterministic() {
         let mut lab=LatencyLab::new(State::default());
@@ -686,6 +862,6 @@ mod tests {
         assert_eq!(lab.peer().state(),truth);
         let replay=Replay::from_inputs(trace).unwrap();
         assert_eq!(Replay::decode(&replay.encode()).unwrap().state_at(replay.len()).unwrap(),truth);
-        assert_eq!(truth.canonical_bytes()[0],6);
+        assert_eq!(truth.canonical_bytes()[0],7);
     }
 }
