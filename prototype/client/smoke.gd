@@ -27,6 +27,30 @@ func _initialize() -> void:
 	ok = check(c.snapshot()[3] > 0, "jump mismatch") and ok
 	c.reset()
 	ok = check(c.snapshot()[0] == 0 and c.snapshot()[9] == 1000, "reset mismatch") and ok
+	# Authoritative hit/hurt geometry, including pose and mirror transform.
+	var geom: Object = ClassDB.instantiate("CombatBridge")
+	var boxes: PackedInt32Array = geom.collision_boxes()
+	ok = check(boxes.size() == 36 and boxes.slice(0,6) == PackedInt32Array([0,0,-116,0,-84,20]),"initial standing volumes") and ok
+	geom.step(64,0)
+	ok = check(geom.crouch_status() == PackedInt32Array([1,0]) and geom.collision_boxes().size() == 30,"crouched pose volume count") and ok
+	geom.reset()
+	for i in range(12): geom.step(2,1)
+	geom.step(4,0)
+	ok = check(geom.collision_boxes().size() == 36,"no startup strike volume") and ok
+	for i in range(3): geom.step(0,0)
+	boxes = geom.collision_boxes()
+	var ax: int = geom.snapshot()[2]
+	ok = check(boxes.size() == 42 and boxes.slice(18,24) == PackedInt32Array([0,1,ax,38,ax+100,68]),"active strike world rectangle") and ok
+	geom.step(0,64)
+	ok = check(geom.collision_boxes() == boxes,"hitstop freezes displayed volumes") and ok
+	geom.reset()
+	for i in range(12): geom.step(2,1)
+	geom.step(0,4)
+	for i in range(3): geom.step(0,0)
+	boxes = geom.collision_boxes()
+	var bx: int = geom.snapshot()[7]
+	ok = check(boxes.size() == 42 and boxes.slice(36,42) == PackedInt32Array([1,1,bx-100,38,bx,68]),"mirrored P2 active rectangle") and ok
+	if ok: print("COLLISION_GEOMETRY_SMOKE=PASS")
 	# Verify extended input, defense, frame data and hit-confirmed combo.
 	c.reset()
 	for i in range(12): c.step(2,1)
@@ -285,6 +309,11 @@ func _initialize() -> void:
 	event.physical_keycode = KEY_F10
 	scene._unhandled_key_input(event)
 	ok = check(scene.core.loadouts()[1] == 3 and scene.snapshot[0] == 0 and scene.paused,"scene custom new-round shortcut") and ok
+	event.physical_keycode = KEY_H
+	scene._unhandled_key_input(event)
+	ok = check(scene.show_ranges,"collision overlay shortcut") and ok
+	await process_frame
+	await process_frame
 	scene.queue_free()
 	if ok: print("NATIVE_BRIDGE_SMOKE=PASS")
 	quit(0 if ok else 1)
