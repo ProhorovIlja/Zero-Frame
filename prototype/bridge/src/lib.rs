@@ -1,12 +1,12 @@
 //! Godot presentation boundary. Rust owns authoritative combat state.
 use godot::prelude::*;
-use zero_frame_core::{State,controls::{self,Style}, moveset::{self,Moveset}, peer::LatencyLab, training::{Lab,DummyMode}, transport::{LoopbackLink,Error as NetError}};
+use zero_frame_core::{State,profiles::{self,Profile},controls::{self,Style}, moveset::{self,Moveset}, peer::LatencyLab, training::{Lab,DummyMode}, transport::{LoopbackLink,Error as NetError}};
 
 enum Mode { Local(Lab), Simulated(LatencyLab), Direct(LoopbackLink) }
 impl Mode {
-    fn new(simulated: bool,pair:[Moveset;2],styles:[Style;2]) -> Self {
-        if simulated { Self::Simulated(LatencyLab::new(State::with_config(pair,styles))) }
-        else { Self::Local(Lab::with_config(pair,styles)) }
+    fn new(simulated: bool,pair:[Moveset;2],styles:[Style;2],profiles:[Profile;2]) -> Self {
+        if simulated { Self::Simulated(LatencyLab::new(State::with_profiles(pair,styles,profiles))) }
+        else { Self::Local(Lab::with_profiles(pair,styles,profiles)) }
     }
     fn state(&self) -> State {
         match self { Self::Local(s) => s.state(), Self::Simulated(l) => l.peer().state(), Self::Direct(l) => l.endpoint().peer().state() }
@@ -23,7 +23,7 @@ struct CombatBridge {
 #[godot_api]
 impl IRefCounted for CombatBridge {
     fn init(base: Base<RefCounted>) -> Self {
-        Self { base, mode: Mode::new(false,[Moveset::default();2],[Style::Classic;2]) }
+        Self { base, mode: Mode::new(false,[Moveset::default();2],[Style::Classic;2],[Profile::Balanced;2]) }
     }
 }
 
@@ -48,7 +48,7 @@ impl CombatBridge {
     fn reset(&mut self) {
         match &mut self.mode {
             Mode::Local(l)=>l.reset(),
-            Mode::Simulated(_)=>self.mode=Mode::new(true,self.mode.state().movesets(),self.mode.state().styles()),
+            Mode::Simulated(_)=>self.mode=Mode::new(true,self.mode.state().movesets(),self.mode.state().styles(),self.mode.state().profiles()),
             Mode::Direct(_)=>{},
         }
     }
@@ -56,7 +56,7 @@ impl CombatBridge {
     // Changing the lab mode always starts a new match.
     #[func]
     fn set_latency_lab(&mut self, enabled: bool) {
-        if !matches!(self.mode,Mode::Direct(_)) { self.mode = Mode::new(enabled,self.mode.state().movesets(),self.mode.state().styles()); }
+        if !matches!(self.mode,Mode::Direct(_)) { self.mode = Mode::new(enabled,self.mode.state().movesets(),self.mode.state().styles(),self.mode.state().profiles()); }
     }
 
     // Pair of seven stable strike IDs, ordered by command slot.
@@ -80,6 +80,27 @@ impl CombatBridge {
         let Ok(raw)=ids.as_slice().iter().map(|&v|u8::try_from(v)).collect::<Result<Vec<_>,_>>() else {return false;};
         let Some(styles)=controls::decode_pair(&raw) else {return false;};
         if let Mode::Local(l)=&mut self.mode {l.configure_match(l.state().movesets(),styles).is_ok()}else{false}
+    }
+    #[func]
+    fn fighter_profiles(&self)->PackedInt32Array {
+        PackedInt32Array::from(self.mode.state().profiles().map(|p|p as i32).as_slice())
+    }
+    #[func]
+    fn configure_profiles(&mut self,ids:PackedInt32Array)->bool {
+        let Ok(raw)=ids.as_slice().iter().map(|&v|u8::try_from(v)).collect::<Result<Vec<_>,_>>() else {return false;};
+        let Some(pair)=profiles::decode_pair(&raw) else {return false;};
+        if let Mode::Local(l)=&mut self.mode {l.configure_profiles(l.state().movesets(),l.state().styles(),pair).is_ok()}else{false}
+    }
+    #[func]
+    fn profile_name(&self,id:i64)->GString {
+        u8::try_from(id).ok().and_then(Profile::from_id).map_or_else(GString::new,|p|GString::from(p.data().name))
+    }
+    // Maximum HP, walk/air/jump velocities, dash speeds, push half, body scale.
+    #[func]
+    fn profile_info(&self,id:i64)->PackedInt32Array {
+        let Some(p)=u8::try_from(id).ok().and_then(Profile::from_id) else{return PackedInt32Array::new();};
+        let d=p.data();
+        PackedInt32Array::from([i32::from(d.health),d.walk,d.air,d.jump,d.forward_dash,d.back_dash,d.air_dash,d.push_half,d.body_percent].as_slice())
     }
     // Per fighter: active shortcut provenance and buffered shortcut provenance.
     #[func]
@@ -298,7 +319,7 @@ impl CombatBridge {
     fn start_loopback(&mut self, local_port:i64, remote_port:i64, session:i64, player:i64) -> bool {
         if matches!(self.mode,Mode::Direct(_)) || !(1..=65535).contains(&local_port) ||
             !(1..=65535).contains(&remote_port) || session<=0 || !(0..=1).contains(&player) { return false; }
-        match LoopbackLink::bind_with_config(local_port as u16,remote_port as u16,session as u64,player as u8,self.mode.state().movesets(),self.mode.state().styles()) {
+        match LoopbackLink::bind_with_profiles(local_port as u16,remote_port as u16,session as u64,player as u8,self.mode.state().movesets(),self.mode.state().styles(),self.mode.state().profiles()) {
             Ok(l) => { self.mode=Mode::Direct(l); true }
             Err(_) => false,
         }
