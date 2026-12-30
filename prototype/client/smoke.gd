@@ -27,12 +27,40 @@ func _initialize() -> void:
 	ok = check(c.snapshot()[3] > 0, "jump mismatch") and ok
 	c.reset()
 	ok = check(c.snapshot()[0] == 0 and c.snapshot()[9] == 1000, "reset mismatch") and ok
+	# Verify extended input, defense, frame data and hit-confirmed combo.
+	c.reset()
+	for i in range(12): c.step(2,1)
+	c.step(32,80)
+	for i in range(6): c.step(0,80)
+	ok = check(c.snapshot()[9] == 860 and c.frame_data()[13] == 18, "overhead breaks low guard") and ok
+	c.reset()
+	for i in range(12): c.step(2,1)
+	c.step(68,80)
+	for i in range(4): c.step(0,80)
+	ok = check(c.snapshot()[9] == 1000 and c.frame_data()[3] == 5, "low guard blockstun") and ok
+	c.reset()
+	for i in range(12): c.step(2,1)
+	c.step(4,0)
+	for i in range(3): c.step(0,0)
+	c.step(32,0)
+	for i in range(6): c.step(0,0)
+	var fd: PackedInt32Array = c.frame_data()
+	ok = check(c.snapshot()[9] == 801 and fd[15] == 2 and fd[16] == 199, "hit-confirm cancel combo") and ok
+	c.reset()
+	for i in range(12): c.step(2,1)
+	c.step(4,0)
+	c.step(0,0)
+	c.step(0,20)
+	c.step(0,0)
+	ok = check(c.snapshot()[9] == 1000 and c.frame_data()[1] == 6 and c.frame_data()[14] == 4, "parry result") and ok
+	ok = check(not c.step(128,0), "reserved input bit rejected") and ok
+	if ok: print("EXTENDED_COMBAT_SMOKE=PASS")
 	# Compare the full native state, not just displayed coordinates.
 	var local: Object = ClassDB.instantiate("CombatBridge")
 	c.set_latency_lab(true)
 	for i in range(600):
-		var a := 4 if i % 19 == 0 else (8 if i % 21 == 0 else 2)
-		var b := 4 if i % 17 == 0 else (16 if i % 5 == 0 else 1)
+		var a := 32 if i % 41 == 0 else (68 if i % 19 == 0 else 2)
+		var b := 20 if i % 37 == 0 else (80 if i % 7 == 0 else 1)
 		ok = check(local.step(a,b) and c.step(a,b), "latency step") and ok
 	ok = check(c.flush_latency_lab(), "latency drain") and ok
 	var stats: PackedInt64Array = c.rollback_stats()
