@@ -49,8 +49,10 @@ mod tests {
     use crate::{State,ATTACK,CROUCH,HEAVY,RIGHT,LEFT,rollback::Session,replay::Replay,moveset::Moveset};
     fn active(slot:Move,id:u8)->Fighter {
         let mut f=State::default().fighters[0];f.x=0;f.action=slot;
-        let mut ids=f.moveset.ids();ids[crate::moveset::slot_index(slot).unwrap()]=id;
-        f.moveset=Moveset::from_ids(ids).unwrap();f.age=f.move_data().unwrap().active;f
+        if let Some(index)=crate::moveset::slot_index(slot) {
+            let mut ids=f.moveset.ids();ids[index]=id;f.moveset=Moveset::from_ids(ids).unwrap();
+        }
+        assert_eq!(f.moveset.selected(slot).unwrap().id,id);f.age=f.move_data().unwrap().active;f
     }
     #[test]
     fn closed_edges_and_mirrored_coordinates() {
@@ -64,7 +66,7 @@ mod tests {
     }
     #[test]
     fn all_catalog_boxes_active_only_and_mirrored() {
-        for d in crate::moveset::CATALOG {
+        for d in crate::moveset::CATALOG.into_iter().chain(crate::moveset::COMMAND_STRIKES) {
             let mut f=active(d.slot,d.id);
             assert_eq!(d.frames.len(),usize::from(d.data.active_ticks));
             assert!(d.data.active_last()<d.data.total);
