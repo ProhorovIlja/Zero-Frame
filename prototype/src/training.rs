@@ -57,7 +57,7 @@ impl Lab {
     }
 
     pub fn step(&mut self, live:[u8;2]) -> Result<(),Error> {
-        if live.iter().any(|&v|v>31) { return Err(Error::Input); }
+        if live.iter().any(|&v|v>crate::INPUT_MASK) { return Err(Error::Input); }
         let mut actual=live;
         let state=self.state();
         if let Some(p)=&mut self.playback {
