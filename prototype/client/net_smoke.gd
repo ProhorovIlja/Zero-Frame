@@ -10,10 +10,11 @@ var late_mode := false
 var command_mode := false
 var modern_mode := false
 var special_mode := false
+var alternate_mode := false
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 4 and (args.size() != 5 or args[4] not in ["custom","late","commands","modern","specials"]):
+	if args.size() != 4 and (args.size() != 5 or args[4] not in ["custom","late","commands","modern","specials","alternates"]):
 		push_error("Expected local_port remote_port session player")
 		quit(2)
 		return
@@ -21,6 +22,7 @@ func _initialize() -> void:
 	reference = ClassDB.instantiate("CombatBridge")
 	command_mode = args.size() == 5 and args[4] == "commands"
 	special_mode = args.size() == 5 and args[4] == "specials"
+	alternate_mode = args.size() == 5 and args[4] == "alternates"
 	modern_mode = args.size() == 5 and (args[4] == "modern" or special_mode)
 	if modern_mode:
 		var styles := PackedInt32Array([1,0])
@@ -28,13 +30,13 @@ func _initialize() -> void:
 			push_error("Modern styles setup failed")
 			quit(15)
 			return
-	if special_mode:
+	if special_mode or alternate_mode:
 		var variant_ids := PackedInt32Array([0,2,4,6,8,12,11,0,2,4,6,8,10,13])
 		if not bridge.configure_loadouts(variant_ids) or not reference.configure_loadouts(variant_ids):
 			push_error("Special variant config failed")
 			quit(17)
 			return
-	custom_mode = args.size() == 5 and not command_mode and not modern_mode
+	custom_mode = args.size() == 5 and not command_mode and not modern_mode and not alternate_mode
 	late_mode = custom_mode and args[4] == "late"
 	if custom_mode:
 		var ids := PackedInt32Array([1,2,4,6,8,10,11,0,3,5,7,9,10,11])
@@ -49,6 +51,12 @@ func _initialize() -> void:
 	for i in range(TARGET):
 		var bits := input_pair(i)
 		reference.step(bits[0],bits[1])
+		if alternate_mode:
+			if (i == 12 and reference.alternate_command_status()[0] != 1) or (i == 13 and reference.active_move_id(0) != 12) or (i == 19 and reference.snapshot()[9] != 918) or (i == 89 and reference.alternate_command_status()[4] != 30) or (i == 90 and reference.active_move_id(1) != 13) or (i == 100 and reference.snapshot()[4] != 875):
+				push_error("Alternate reference failed to execute DP and charge")
+				quit(19)
+				return
+			continue
 		if special_mode:
 			if (i == 12 and (reference.active_move_id(0) != 12 or reference.execution_status()[0] != 1)) or (i == 18 and reference.snapshot()[9] != 935) or (i == 62 and (reference.active_move_id(1) != 13 or reference.execution_status()[2] != 0)) or (i == 72 and reference.snapshot()[4] != 875):
 				push_error("Special variant reference did not verify both selected commands")
@@ -98,6 +106,14 @@ func _initialize() -> void:
 	physics_frame.connect(tick)
 
 func input_pair(frame: int) -> Array[int]:
+	if alternate_mode:
+		if frame < 12: return [2,1]
+		if frame == 12: return [64,0]
+		if frame == 13: return [98,0]
+		if frame >= 60 and frame < 90: return [0,66]
+		if frame == 90: return [0,5]
+		if frame < 120: return [0,0]
+		return [4 if frame % 17 == 0 else 2, 68 if frame % 23 == 0 else 1]
 	if modern_mode:
 		if frame < 12: return [2,1]
 		if frame == 12: return [128,0]
