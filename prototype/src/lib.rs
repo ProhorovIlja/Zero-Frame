@@ -3,6 +3,7 @@ pub const LEFT: u8 = 1;
 pub const RIGHT: u8 = 2;
 pub const ATTACK: u8 = 4;
 pub const JUMP: u8 = 8;
+pub const GUARD: u8 = 16;
 pub const ROUND_TICKS: u32 = 99 * 60;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fighter { pub x: i32, pub y: i32, pub vy: i32, pub health: u16, pub age: u8, pub facing: i8, pub previous: u8 }
@@ -32,15 +33,15 @@ impl State {
     }
     pub fn step(&mut self, input: [u8; 2]) {
         if self.remaining == 0 || self.fighters.iter().any(|f| f.health == 0) { return; }
-        let input = input.map(|b| b & (LEFT | RIGHT | ATTACK | JUMP));
+        let input = input.map(|b| b & (LEFT | RIGHT | ATTACK | JUMP | GUARD));
         let old = self.fighters;
         for (f, bits) in self.fighters.iter_mut().zip(input) {
-            if f.age == 0 {
+            if f.age == 0 && bits & GUARD == 0 {
                 let dx = i32::from(bits & RIGHT != 0) - i32::from(bits & LEFT != 0);
                 f.x = (f.x + dx * 8).clamp(-1000, 1000);
                 if bits & ATTACK != 0 && f.previous & ATTACK == 0 { f.age = 1; }
-            } else { f.age = if f.age >= 12 { 0 } else { f.age + 1 }; }
-            if f.y == 0 && f.age == 0 && bits & JUMP != 0 && f.previous & JUMP == 0 { f.vy = 24; }
+            } else if f.age != 0 { f.age = if f.age >= 12 { 0 } else { f.age + 1 }; }
+            if f.y == 0 && f.age == 0 && bits & GUARD == 0 && bits & JUMP != 0 && f.previous & JUMP == 0 { f.vy = 24; }
             f.y = (f.y + f.vy).max(0);
             f.vy = if f.y == 0 { 0 } else { f.vy - 2 };
             f.previous = bits;
@@ -60,8 +61,8 @@ impl State {
             self.fighters[1].facing = -self.fighters[0].facing;
         }
         if a.x.abs_diff(b.x) <= 120 && a.y.abs_diff(b.y) <= 48 {
-            if a.age == 4 { self.fighters[1].health = b.health.saturating_sub(80); }
-            if b.age == 4 { self.fighters[0].health = a.health.saturating_sub(80); }
+            if a.age == 4 { self.fighters[1].health = b.health.saturating_sub(if b.age == 0 && b.y == 0 && input[1] & GUARD != 0 { 0 } else { 80 }); }
+            if b.age == 4 { self.fighters[0].health = a.health.saturating_sub(if a.age == 0 && a.y == 0 && input[0] & GUARD != 0 { 0 } else { 80 }); }
         }
         self.tick += 1;
         self.remaining -= 1;
@@ -133,7 +134,7 @@ mod extended_tests {
     #[test] fn pushboxes_and_unknown_bits() {
         let mut s = State::default(); for _ in 0..100 { s.step([RIGHT,LEFT]); }
         assert_eq!(s.fighters[1].x-s.fighters[0].x,48);
-        let mut a = s; let mut b = s; a.step([0xf0,0]); b.step([0,0]); assert_eq!(a,b);
+        let mut a = s; let mut b = s; a.step([0xe0,0]); b.step([0,0]); assert_eq!(a,b);
     }
     #[test] fn correction_matches_authoritative_trace() {
         let mut t = Timeline::new(32); let mut truth = State::default();
@@ -144,5 +145,20 @@ mod extended_tests {
     #[test] fn expired_history_rejected() {
         let mut t = Timeline::new(2); for _ in 0..3 { t.advance([0,0]).unwrap(); }
         let before=t.state; assert_eq!(t.correct(0,[JUMP,0]),Err(RollbackError::OutsideHistory)); assert_eq!(before,t.state);
+    }
+}
+
+#[cfg(test)]
+mod defense_tests {
+    use super::*;
+    #[test] fn grounded_guard_blocks_normal() {
+        let mut s = State::default(); s.fighters[0].x = -40; s.fighters[1].x = 40;
+        for _ in 0..4 { s.step([ATTACK, GUARD]); }
+        assert_eq!(s.fighters[1].health,1000);
+    }
+    #[test] fn attacking_fighter_cannot_cancel_into_guard() {
+        let mut s = State::default(); s.fighters[0].x = -40; s.fighters[1].x = 40;
+        s.step([ATTACK,ATTACK]); for _ in 0..3 { s.step([0,GUARD]); }
+        assert_eq!(s.fighters.map(|f| f.health),[920,920]);
     }
 }
