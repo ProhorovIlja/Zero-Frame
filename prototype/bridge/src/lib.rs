@@ -137,6 +137,20 @@ impl CombatBridge {
             b.buffered as i32,i32::from(b.buffer_left)].as_slice())
     }
 
+    // Per fighter: horizontal velocity, dash kind, remaining ticks, dash
+    // direction, pending tap direction/window, air dash spent.
+    #[func]
+    fn movement_data(&self) -> PackedInt32Array {
+        let state=self.mode.state();
+        let mut data=[0i32;14];
+        for (i,f) in state.fighters.iter().enumerate() {
+            let m=f.motion;
+            data[i*7..i*7+7].copy_from_slice(&[m.vx,m.dash as i32,i32::from(m.dash_left),
+                i32::from(m.dash_dir),i32::from(m.tap_dir),i32::from(m.tap_left),i32::from(m.air_used)]);
+        }
+        PackedInt32Array::from(data.as_slice())
+    }
+
     // Pending throw attacker (zero-based) and remaining break ticks.
     #[func]
     fn throw_status(&self) -> PackedInt32Array {
