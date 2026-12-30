@@ -48,6 +48,7 @@ Use the Godot executable path if it is not on PATH. Windows compilation and phys
 | Parry | G + F | L + K | Guard + fresh light press |
 | Throw / throw break | G + E | L + J | Guard + fresh heavy press |
 | Spot dodge | G + W | L + Up | Guard + fresh jump press |
+| Combo escape (eligible hitstun only) | G + W | L + Up | Guard + fresh jump press, no other attack/crouch |
 
 R resets; Escape toggles pause. The first two currently connected pads are assigned in connection-list order; keyboard remains active. Device assignment, remapping, disconnect handling, onboarding and real hardware checks are future work. The lab uses primitive debug shapes, not final character models.
 
@@ -160,7 +161,7 @@ implementation does not include GGRS code.
 ## Confirmed checksums, pacing and timeout (control protocol v2)
 
 The control datagram is now 64 bytes, incompatible with v1. The input datagram
-format is unchanged. Current rules revision is 7. Clients must run the same build.
+format is unchanged. Current rules revision is 8. Clients must run the same build.
 Every 8 confirmed simulation frames, the endpoint records a diagnostic checksum
 of the state at that boundary, never the predicted state. A stop-and-wait
 exchange repeats each checkpoint until the other client reports verification;
@@ -225,7 +226,7 @@ and current attack phase, stun, result and latest received combo; no measured
 frame advantage or per-limb hitboxes are implemented yet. Debug range overlays represent the
 existing center-distance tests, not animated geometry.
 
-Replay format `ZFRP` v1, combat revision 6: a fixed little-endian 28-byte header
+Replay format `ZFRP` v1, combat revision 7: a fixed little-endian 28-byte header
 and two input bytes per frame, capped at 11,908 bytes. Length, magic/version,
 input masks, no frames after round end, trace and final diagnostic checksums are
 validated before replacing live state. The file contains no executable scripts,
@@ -281,11 +282,11 @@ simultaneous hits trade independently of iteration order. Collision remains
 center-distance based, not directional per-limb animation hitboxes. HUD H
 shows diagnostic reach, not actual mesh collision. Numeric combo damage is
 damage received during the latest hit sequence, retained until the next hit
-sequence or reset. No meter, chip, air combos, character move lists or final balance are implemented by this stage.
+sequence or reset. No general offensive meter, chip, air combos, character move lists or final balance are implemented by this stage.
 
 Input bits 5 and 6 now represent heavy and crouch. Bit 7 is reserved and invalid
-for wire/replay/training. Canonical state serialization is v6; replay combat
-revision is 6 and transport rules revision is 7. Previous combat replays and
+for wire/replay/training. Canonical state serialization is v7; replay combat
+revision is 7 and transport rules revision is 8. Previous combat replays and
 previous build handshakes are rejected rather than silently misinterpreted.
 The replay file header/layout and UDP packet layout remain unchanged.
 
@@ -355,7 +356,7 @@ not a motion-input parser, option-select system or finalized accessibility
 policy.
 
 Freeze, buffered move, remaining lifetime and cancel eligibility are in
-canonical state v6. The native bridge exposes input_buffer_status() with
+canonical state v7. The native bridge exposes input_buffer_status() with
 [stop, P1 move, P1 lifetime, P2 move, P2 lifetime]; the debug HUD shows
 impact stop and, when H diagnostics are enabled, queued strikes.
 
@@ -442,14 +443,67 @@ does not advance or initiate recovery. Round termination cancels further
 roll movement. There is no ground relaunch, repeated ground hit or invulnerability after
 wakeup. Overall infinite-combo safety and final balance remain unproven.
 
-The ground-hit cap and roll direction are part of canonical state v6.
+The ground-hit cap and roll direction are part of canonical state v7.
 The native bridge ground_status() returns three integers for each fighter:
 ground hit consumed, recovery roll direction, early rise available.
 The HUD shows recovery prompts and the ground-hit limit. Input bits and
-packet layouts are unchanged, but replay combat revision 6 and transport
-rules revision 7 reject old versions.
+packet layouts are unchanged, but replay combat revision 7 and transport
+rules revision 8 reject old versions.
 
 Research references: [Fighting Game Glossary: Knockdown](https://glossary.infil.net/?t=Knockdown),
 [Quick Rise](https://glossary.infil.net/?t=Quick+Rise),
 [Ikemen GO HitDef compatibility notes](https://github.com/ikemen-engine/Ikemen-GO/wiki/Updating-to-1.1).
 Only generic design concepts were used; no source or assets were imported.
+
+
+## Experimental defensive resource: Combo Escape
+
+Each fighter starts the round with one charge, independent of health, damage
+received or elapsed time. There is no recharge during the round, no offensive
+use, automatic activation, damage bonus or healing. This is a bounded test
+resource, not an approved meter count, carryover or economy.
+
+While in ordinary hitstun after at least two consecutive hits with four or
+more unfrozen stun ticks left, hold guard and freshly press jump (without
+crouch/light/heavy). The same chord remains the ordinary spot dodge outside
+hitstun. No use in neutral, blockstun, grab/throw recovery, knockdown, wakeup,
+or after the charge was spent. A valid edge during hitstop queues one request
+until the first unfrozen tick; it survives release, costs nothing until
+activation, and is cleared by new stun/terminal round. A held edge cannot
+trigger later by itself.
+
+Activation spends the charge and replaces hitstun with three subsequent
+vulnerable startup ticks. On the final startup tick a damage-free pulse tests
+center horizontal distance (140 inclusive) and vertical distance (48
+inclusive), using the same immutable post-movement snapshot as strikes:
+
+- A normal strike hitting the escaping fighter during startup, including the
+  pulse tick, interrupts the attempt. The old combo sequence remains active
+  for damage/stun scaling, and the charge stays spent.
+- Out-of-range, protected, active parry/dodge targets cause a whiff.
+- A grounded, actionable guarding opponent (including legal blockstun guard)
+  blocks the pulse. There is no damage or opponent stun.
+- Success interrupts opponent action/motion and places both fighters in ten
+  subsequent vulnerable recovery/recoil ticks. Both move 48 units apart in
+  world space, bounded by the arena walls, without healing or damage.
+- Whiff/block leave the escaping fighter in 18 subsequent vulnerable recovery
+  ticks, with the opponent free to punish. There is no guard during recovery.
+- Simultaneous successful pulses resolve together with only one separation.
+
+Airborne hitstun is eligible; gravity continues, horizontal movement is
+interrupted, and a spent air dash is not restored. No extra hitstop is
+introduced by the pulse. The resource does not remove previously taken
+damage; success is an escape attempt, not guaranteed safety. No claim is made
+that all possible future combo loops are eliminated.
+
+Charge and pending input are serialized in canonical state v7 along with
+startup/recovery/recoil and outcomes. Native escape_status() exposes three
+integers per fighter: charge available, currently eligible, queued in hitstop.
+Godot shows charge/ready/queued/spent and escape phase. The input layout is
+unchanged; replay combat revision 7 and transport rules revision 8 reject
+previous versions. All timings, availability and risk values are provisional.
+
+Research: [Fighting Game Glossary: Burst](https://glossary.infil.net/?t=Burst),
+[Combo](https://glossary.infil.net/?t=Combo), and
+[Ikemen GO](https://github.com/ikemen-engine/Ikemen-GO/). Generic counterplay
+patterns informed this original resource, without importing code or assets.
