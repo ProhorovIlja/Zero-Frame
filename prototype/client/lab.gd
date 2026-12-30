@@ -3,6 +3,8 @@ extends Node2D
 var core: Object
 var snapshot := PackedInt32Array()
 var paused := false
+var latency_lab := false
+var simulation_error := false
 const COL := [Color("#61d9cb"), Color("#f19276")]
 const KEYMAP := [[KEY_A, KEY_D, KEY_F, KEY_W, KEY_G], [KEY_LEFT, KEY_RIGHT, KEY_K, KEY_UP, KEY_L]]
 const BUTTONS := [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_X, JOY_BUTTON_A, JOY_BUTTON_RIGHT_SHOULDER]
@@ -32,7 +34,9 @@ func input_bits(player: int) -> int:
 
 func _physics_process(_dt: float) -> void:
 	if core == null or paused: return
-	core.step(input_bits(0), input_bits(1))
+	if not core.step(input_bits(0), input_bits(1)):
+		simulation_error = true
+		paused = true
 	snapshot = core.snapshot()
 	queue_redraw()
 
@@ -40,6 +44,15 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if core == null or not event.is_pressed() or event.is_echo(): return
 	if event.physical_keycode == KEY_R:
 		core.reset()
+		simulation_error = false
+		paused = false
+		snapshot = core.snapshot()
+		queue_redraw()
+	elif event.physical_keycode == KEY_T:
+		latency_lab = not latency_lab
+		core.set_latency_lab(latency_lab)
+		simulation_error = false
+		paused = false
 		snapshot = core.snapshot()
 		queue_redraw()
 	elif event.physical_keycode == KEY_ESCAPE:
@@ -70,5 +83,14 @@ func _draw() -> void:
 			draw_rect(Rect2(pos.x+(0 if snapshot[base+4]>0 else -66),pos.y-68,66,34),Color(1,0.8,0.25,0.45))
 	draw_string(font,Vector2(610,110),str(ceili(snapshot[1]/60.0)),0,-1,34,Color.WHITE)
 	draw_string(font,Vector2(64,687),"P1 A/D W F G     P2 arrows K L     Pads: d-pad/stick, A jump, X attack, RB guard     R reset",0,-1,17,Color("#aabdc8"))
+	var stats: PackedInt64Array = core.rollback_stats()
+	var mode_text := "LOCAL • T: simulated latency (resets)"
+	if latency_lab:
+		mode_text = "SIMULATED LINK • frame %d | confirmed before %d | corrections %d | replayed %d | pending %d • T: local" % [stats[1],stats[2],stats[3],stats[4],stats[5]]
+	draw_string(font,Vector2(64,150),mode_text,0,-1,17,Color("#aabdc8"))
 	if paused or snapshot[1] == 0 or snapshot[4] == 0 or snapshot[9] == 0:
-		draw_string(font,Vector2(490,300),"PAUSED" if paused else "ROUND OVER — R to reset",0,-1,32,Color.WHITE)
+		var message := "ROUND OVER — R to reset"
+		if latency_lab and stats[2] < snapshot[0]: message = "PREDICTED ROUND END"
+		if paused: message = "PAUSED"
+		if simulation_error: message = "SIMULATION ERROR — R to reset"
+		draw_string(font,Vector2(430,300),message,0,-1,28,Color.WHITE)
