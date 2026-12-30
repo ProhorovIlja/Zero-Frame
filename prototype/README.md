@@ -1,6 +1,6 @@
 # Zero Frame — local combat lab
 
-Experimental presentation of the existing deterministic Rust simulation through a native Godot GDExtension. Godot samples input and displays snapshots at 60 physics ticks/second. Rust owns the match state. No assets, network transport, final controls or final gameplay balance are implied.
+Experimental presentation of the existing deterministic Rust simulation through a native Godot GDExtension. Godot samples input and displays snapshots at 60 physics ticks/second. Rust owns the match state. The current transport is private localhost only. Final assets, controls, gameplay balance and public online play are not implied.
 
 ## Linux x86_64
 
@@ -35,8 +35,13 @@ Use the Godot executable path if it is not on PATH. Windows compilation and phys
 |---|---|---|---|
 | Move | A/D | Left/Right | D-pad/left stick |
 | Jump | W | Up | A / south |
-| Attack | F | K | X / west |
+| Light | F | K | X / west |
+| Heavy overhead | E | J | Y / north |
 | Guard | G | L | RB / right shoulder |
+| Crouch | S | Down | B / east, d-pad down, stick down |
+| Low attack | S + F | Down + K | Crouch + light |
+| Low guard | S + G | Down + L | Crouch + guard |
+| Parry | G + F | L + K | Guard + fresh light press |
 
 R resets; Escape toggles pause. The first two currently connected pads are assigned in connection-list order; keyboard remains active. Device assignment, remapping, disconnect handling, onboarding and real hardware checks are future work. The lab uses primitive debug shapes, not final character models.
 
@@ -81,15 +86,14 @@ latency-aware pacing. Effects and audio must avoid duplicate playback on replay.
 `wire::Packet` defines a bounded, versioned little-endian UDP payload (32-byte
 header + 1–32 frame inputs). It validates magic/version, reserved byte, length,
 session/sender context, input mask and frame-range overflow before returning
-decoded data. The acknowledgement field is not a trusted statement: future
-transport must validate it against sent history. Session identity is not
-authentication; encryption, handshake, rate limiting, retransmission, robust
-packet scheduling and resync remain pending.
+decoded data. The acknowledgement field is validated against the offered boundary by the
+experimental transport below. Session identity is not authentication; secure
+negotiation, encryption, rate limiting and resync remain pending.
 
 The test suite includes a real UDP loopback test: two bound local sockets exchange
 input batches, apply predictions/corrections and each match the authoritative
-state every four frames over 120 frames. The Godot lab still has no live socket
-mode. No public network or remote endpoint is contacted.
+state every four frames over 120 frames. The subsequent Godot loopback mode also uses actual sockets. No public
+network or remote endpoint is contacted.
 
 Further reference: [GGRS main loop](https://github.com/gschup/ggrs/blob/main/docs/main-loop.md)
 and [Rust UDP sockets](https://doc.rust-lang.org/std/net/struct.UdpSocket.html).
@@ -150,7 +154,7 @@ implementation does not include GGRS code.
 ## Confirmed checksums, pacing and timeout (control protocol v2)
 
 The control datagram is now 64 bytes, incompatible with v1. The input datagram
-format is unchanged. Rules revision is 2. Clients must run the same build.
+format is unchanged. Current rules revision is 3. Clients must run the same build.
 Every 8 confirmed simulation frames, the endpoint records a diagnostic checksum
 of the state at that boundary, never the predicted state. A stop-and-wait
 exchange repeats each checkpoint until the other client reports verification;
@@ -190,7 +194,7 @@ No external code copied. Timing and checkpoint constants remain experimental.
 Local mode records the actual inputs of both fighters from the default match
 start, up to round end (maximum 5,940 frames). Dummy playback and takeover are
 also recorded as the actual inputs used, so exported branches reproduce exactly.
-No combat rules were changed. Network/latency modes reject these local-only
+Recording is independent of the current combat rules. Network/latency modes reject these local-only
 tools, and no training input is injected into network matches.
 
 | Key | Action |
@@ -211,11 +215,11 @@ The dummy uses recorded absolute left/right input, not a facing-relative AI or
 reactive script; its recording is in memory only. Takeover branches stop at the
 source end or an earlier round end, and can be saved separately before resetting.
 Save the original first if needed. Frame display reports the actual input mask
-and current attack phase (startup 1–3, active 4, recovery 5–12); no frame advantage
-or per-limb hitboxes are implemented yet. Debug range overlays represent the
+and current attack phase, stun, result and latest received combo; no measured
+frame advantage or per-limb hitboxes are implemented yet. Debug range overlays represent the
 existing center-distance tests, not animated geometry.
 
-Replay format `ZFRP` v1, combat revision 1: a fixed little-endian 28-byte header
+Replay format `ZFRP` v1, combat revision 2: a fixed little-endian 28-byte header
 and two input bytes per frame, capped at 11,908 bytes. Length, magic/version,
 input masks, no frames after round end, trace and final diagnostic checksums are
 validated before replacing live state. The file contains no executable scripts,
@@ -237,3 +241,50 @@ free subsets of [Quaternius Universal Animation Library](https://quaternius.com/
 and [UAL2](https://quaternius.com/packs/universalanimationlibrary2.html) (CC0);
 the full animation libraries are not necessarily free. Neither has been
 downloaded, inspected at file level or integrated in this milestone.
+
+## Extended combat rules (experimental)
+
+Combat is data-driven in `src/combat.rs`. All ages are inclusive, 1-based at
+60 Hz; a new action may start immediately after its final recovery age.
+
+| Move | Startup | Active | Recovery | Damage | Hitstun | Blockstun | Reach |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Light mid | 3 | 1 | 8 | 80 | 10 | 6 | 120 |
+| Heavy overhead | 6 | 1 | 17 | 140 | 18 | 10 | 145 |
+| Crouching low | 4 | 1 | 13 | 65 | 12 | 7 | 105 |
+
+Numbers are prototype values, not balance targets. Light can be performed in
+the air; heavy and low must start grounded. Low attacks require a grounded
+target. Standing and low guard block light; overhead requires standing guard
+and low requires low guard. Blocks deal zero chip damage. Hitstun prevents
+movement, jump, attacks and guard; blockstun prevents movement and attacks but
+allows changing guard stance. Stun duration counts subsequent locked ticks.
+
+Guard + a **fresh** light input while grounded and not crouching starts parry.
+Its ages 1–4 can parry a strike, then ages 5–18 are vulnerable recovery.
+Success stops the attacker for 16 frames and clears the defender's parry action.
+The attacker cannot guard-cancel an active attack. Light can cancel to heavy
+or low on fresh input immediately after hit at age 4 through age 6 (three
+possible next ticks), never on block/whiff. Heavy/low cannot cancel. Consecutive
+hits scale damage by 15 percentage points per prior hit with a 35% floor and
+reduce hitstun by two ticks per prior hit with a four-tick floor. This is a
+limited chain prototype, not proof against all infinite sequences.
+
+All contacts use the same immutable post-movement fighter snapshot, so
+simultaneous hits trade independently of iteration order. Collision remains
+center-distance based, not directional per-limb animation hitboxes. HUD H
+shows diagnostic reach, not actual mesh collision. Numeric combo damage is
+damage received during the latest hit sequence, retained until the next hit
+sequence or reset. No grabs, dodges, meter, knockdowns, chip, hitstop, air
+combos, character move lists or final balance are implemented by this stage.
+
+Input bits 5 and 6 now represent heavy and crouch. Bit 7 is reserved and invalid
+for wire/replay/training. Canonical state serialization is v2; replay combat
+revision is 2 and transport rules revision is 3. Previous combat replays and
+previous build handshakes are rejected rather than silently misinterpreted.
+The replay file header/layout and UDP packet layout remain unchanged.
+
+References: [Ikemen GO guard flag documentation](https://github.com/ikemen-engine/Ikemen-GO/wiki/State-controllers-%28new%29)
+and [Godot move-data example](https://github.com/aminRX/shoto-fighter-godot/blob/main/core/move_data.gd).
+No source code or game assets were copied; only generic design patterns informed
+this original ruleset.
