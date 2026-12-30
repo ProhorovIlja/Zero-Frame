@@ -2,7 +2,7 @@
 use crate::State;
 use std::collections::VecDeque;
 #[derive(Debug, PartialEq, Eq)]
-pub enum Error { Expired, Future, Overflow }
+pub enum Error { Expired, Future, Overflow, InvalidLength }
 pub struct Session { state: State, frame: u64, capacity: usize, history: VecDeque<(u64, State, [u8;2])> }
 impl Session {
     pub fn new(state: State, capacity: usize) -> Self { Self { state, frame: 0, capacity, history: VecDeque::new() } }
@@ -13,6 +13,17 @@ impl Session {
         self.history.push_back((self.frame,self.state,input));
         self.state.step(input); self.frame=next;
         while self.history.len()>self.capacity { self.history.pop_front(); }
+        Ok(())
+    }
+    /// Replace the input suffix and replay once. Validation precedes mutation.
+    pub fn correct_suffix(&mut self, frame: u64, inputs: &[[u8; 2]]) -> Result<(), Error> {
+        if frame >= self.frame { return Err(Error::Future); }
+        let i = self.history.iter().position(|e| e.0 == frame).ok_or(Error::Expired)?;
+        if inputs.len() != self.history.len() - i { return Err(Error::InvalidLength); }
+        self.state = self.history[i].1;
+        self.frame = frame;
+        self.history.truncate(i);
+        for &input in inputs { self.advance(input)?; }
         Ok(())
     }
     pub fn correct(&mut self, frame: u64, input: [u8;2]) -> Result<(),Error> {
