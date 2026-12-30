@@ -132,6 +132,7 @@ func _draw() -> void:
 	draw_string(font, Vector2(64,42), "ZERO FRAME / COMBAT LAB", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color("#c6d9e3"))
 	if snapshot.size() != 12: return
 	var frames: PackedInt32Array = core.frame_data()
+	var buffer: PackedInt32Array = core.input_buffer_status()
 	for i in range(2):
 		var base := 2 + i * 5
 		var hp := snapshot[base+2]
@@ -142,6 +143,8 @@ func _draw() -> void:
 		var fb := 4+i*8
 		draw_string(font,Vector2(barx,110),"P%d HP %d | %s %d | %s" % [i+1,hp,PHASES[frames[i*2+1]],snapshot[base+3],MOVES[frames[fb]]],0,-1,18,COL[i])
 		draw_string(font,Vector2(barx,131),"Stun %d | last %s | received combo %d/%d | input %03d" % [frames[fb+1],RESULTS[frames[fb+2]],frames[fb+3],frames[fb+4],frames[i*2]],0,-1,14,COL[i])
+		if show_ranges and buffer[1+i*2] != 0:
+			draw_string(font,Vector2(barx,193),"Buffered: %s (%d)" % [MOVES[buffer[1+i*2]],buffer[2+i*2]],0,-1,15,COL[i])
 		var crouched := (frames[i*2] & 64) != 0 and snapshot[base+1] == 0
 		var body_height := 54.0 if crouched or frames[i*2+1] == 9 else 80.0
 		if frames[i*2+1] == 8:
@@ -161,6 +164,8 @@ func _draw() -> void:
 			elif frames[fb] == 4 and frames[i*2+1] == 2:
 				draw_arc(pos-Vector2(0,45),35,0,TAU,32,Color("#61d9cb"),2)
 	draw_string(font,Vector2(610,110),str(ceili(snapshot[1]/60.0)),0,-1,34,Color.WHITE)
+	if buffer[0] > 0:
+		draw_string(font,Vector2(549,240),"IMPACT STOP %d" % buffer[0],0,-1,20,Color.WHITE)
 	var hold: PackedInt32Array = core.throw_status()
 	if hold[0] >= 0:
 		draw_string(font, Vector2(480,215),"P%d: BREAK THROW (%d ticks)" % [2-hold[0],hold[1]],0,-1,22,Color.WHITE)
