@@ -9,7 +9,7 @@ import time
 
 root = Path(__file__).resolve().parent
 engine = os.environ.get("GODOT", "godot")
-def run_pair(custom=False):
+def run_pair(mode=None):
     # Reserve two distinct ephemeral ports, then release before launching Godot.
     # A concurrent local program could take a port; the test fails rather than retrying.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as a, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as b:
@@ -23,8 +23,8 @@ def run_pair(custom=False):
             cmd = [engine, "--headless", "--path", str(root / "client"),
                    "--script", "res://net_smoke.gd", "--", str(ports[player]),
                    str(ports[1-player]), session, str(player)]
-            if custom:
-                cmd.append("custom")
+            if mode:
+                cmd.append(mode)
             processes.append(subprocess.Popen(cmd, stdout=subprocess.PIPE,
                                               stderr=subprocess.STDOUT, text=True))
         deadline = time.monotonic() + 25
@@ -38,7 +38,7 @@ def run_pair(custom=False):
             checksums.append(match.group(1))
         if checksums[0] != checksums[1]:
             raise RuntimeError("Two-client checksum mismatch")
-        print("CUSTOM_GODOT_CLIENTS=PASS" if custom else "TWO_GODOT_CLIENTS=PASS", checksums[0])
+        print(f"{mode.upper()}_GODOT_CLIENTS=PASS" if mode else "TWO_GODOT_CLIENTS=PASS", checksums[0])
     finally:
         for proc in processes:
             if proc.poll() is None:
@@ -46,7 +46,8 @@ def run_pair(custom=False):
             proc.wait()
 
 run_pair()
-run_pair(custom=True)
+run_pair("custom")
+run_pair("late")
 
 # Real wall-clock timeout check; hold the silent remote socket open throughout.
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as silent, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as local:
