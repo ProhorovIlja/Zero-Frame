@@ -11,7 +11,7 @@ const MAX_CHECK_BACKLOG: u64 = 64;
 pub const MAX_LEAD: u64 = 8;
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 // Bump on incompatible combat rules, serialization or session protocol changes.
-const RULES_REVISION: u16 = 7;
+const RULES_REVISION: u16 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error { Configuration, Format, Context, Rules, AckAhead, Future, Conflict, Simulation, Desync, Checkpoint, Timeout }
@@ -343,6 +343,9 @@ mod tests {
             if f==117 {assert_eq!(trace.fighters[1].health,711);assert_eq!(trace.fighters[1].stun,crate::combat::Stun::Knockdown);}
             if f==136 {assert_eq!(trace.fighters[1].health,666);assert!(trace.fighters[1].ground_hit);}
             if f==139 {assert_eq!(trace.fighters[1].rise_dir,1);}
+            if f==168 {assert_eq!(trace.fighters[1].health,467);assert!(trace.fighters[1].escape_ready());}
+            if f==169 {assert!(trace.fighters[1].escape_queued);}
+            if f==177 {assert_eq!(trace.fighters[1].result,crate::combat::ResultKind::EscapeSuccess);assert!(!trace.fighters[1].escape_available);}
         }
         let mut queue=Vec::<(u64,u8,Vec<u8>)>::new();
         let mut seq=0u64; let mut dropped=0; let mut duplicates=0;
@@ -450,7 +453,9 @@ mod tests {
         if f<50 {return if player==0 && f==12 {ATTACK}else if player==0 && f==16 {HEAVY}else{0};}
         if f<85 {return if player!=0 {0}else{match f {50|52=>LEFT,62=>JUMP,63|65=>RIGHT,_=>0}};}
         if f<110 {return if player==0 {RIGHT}else{LEFT};}
-        if f<150 {return match (player,f) {(0,110)=>CROUCH|HEAVY,(0,133)=>ATTACK|HEAVY,(1,139)=>RIGHT|JUMP,_=>0};}
+        if f<146 {return match (player,f) {(0,110)=>CROUCH|HEAVY,(0,133)=>ATTACK|HEAVY,(1,139)=>RIGHT|JUMP,_=>0};}
+        if f<155 {return if player==0 {RIGHT}else{LEFT};}
+        if f<185 {return match (player,f) {(0,155)=>ATTACK,(0,159)=>HEAVY,(1,169)=>GUARD|JUMP,_=>0};}
         if player==0 { if f%41==0 { GUARD|HEAVY } else if f%19==0 { ATTACK|CROUCH } else { RIGHT } }
         else { if f%29==0 { GUARD|JUMP } else if f%37==0 { GUARD|ATTACK } else if f%7==0 { GUARD|CROUCH } else { LEFT } }
     }
