@@ -9,10 +9,10 @@ var simulation_error := false
 var notice := ""
 var show_ranges := false
 var selected_slot := 0
-const SLOT_NAMES := ["Light","Heavy","Low","Sweep","Ground"]
+const SLOT_NAMES := ["Light","Heavy","Low","Sweep","Ground","Forward special","Back special"]
 const ReplayStore = preload("res://replay_store.gd")
 const PHASES := ["idle","startup","active","recovery","hitstun","blockstun","parried","grabbed","knockdown","wakeup","throw recovery","throw break","escape startup","escape recovery","escape recoil"]
-const MOVES := ["—","light","overhead","low","parry","throw","dodge","sweep","ground strike","arc drive","return kick"]
+const MOVES := ["—","light","overhead","low","parry","throw","dodge","sweep","ground strike","forward special","back special"]
 const RESULTS := ["—","hit","blocked","parried","parry success","grab pending","throw hit","throw broken","dodged","dodge success","ground hit","escape start","escape success","escape blocked","escape whiff","escape interrupted","escape recoil"]
 const COMMAND_STAGES := ["—","D","DF","DB","F","B"]
 const DASHES := ["—","forward dash","backdash","air dash"]
@@ -32,7 +32,7 @@ func _ready() -> void:
 		var fields := arg.trim_prefix("--loadouts=").split(",")
 		for field in fields:
 			if not field.is_valid_int() or int(field) < 0 or int(field) > 255:
-				push_error("Loadouts require ten valid strike IDs")
+				push_error("Loadouts require fourteen valid strike IDs")
 				get_tree().quit(2)
 				return
 			ids.append(int(field))
@@ -175,7 +175,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				else:
 					var player := 0 if event.physical_keycode == KEY_F10 else 1
 					var ids: PackedInt32Array = core.loadouts()
-					var index := player*5 + selected_slot
+					var index := player*SLOT_NAMES.size() + selected_slot
 					ids[index] = core.next_strike_id(ids[index])
 					# Explicit local shortcut starts a new round, not a mid-round edit.
 					core.reset()
@@ -206,6 +206,7 @@ func _draw() -> void:
 	var commands: PackedInt32Array = core.command_status()
 	var styles: PackedInt32Array = core.control_styles()
 	var execution: PackedInt32Array = core.execution_status()
+	var selected_ids: PackedInt32Array = core.loadouts()
 	for i in range(2):
 		var base := 2 + i * 5
 		var hp := snapshot[base+2]
@@ -231,6 +232,12 @@ func _draw() -> void:
 			draw_string(font,Vector2(barx,174),"Active %d–%d | contact %s" % [windows[i*3],windows[i*3+1],contact],0,-1,15,COL[i])
 		if show_ranges and commands[i*3] > 0:
 			draw_string(font,Vector2(barx,273),"Motion %s | %d ticks left" % [COMMAND_STAGES[commands[i*3]],commands[i*3+1]],0,-1,15,COL[i])
+		if show_ranges and not direct_link and not latency_lab:
+			var id := selected_ids[i*SLOT_NAMES.size()+selected_slot]
+			var preview: PackedInt32Array = core.strike_info(id)
+			if preview.size() == 9:
+				draw_string(font,Vector2(barx,294),"%s | %d/%d/%d frames | %d dmg | reach %d" % [core.strike_name(id),preview[1]-1,preview[2]-preview[1]+1,preview[3]-preview[2],preview[4],preview[5]],0,-1,14,COL[i])
+				draw_string(font,Vector2(barx,311),"Hitstun %d | blockstun %d | %s" % [preview[6],preview[7],["mid","overhead","low","grounded"][preview[8]]],0,-1,14,COL[i])
 		var mb := i*7
 		if motion[mb+1] != 0:
 			draw_string(font,Vector2(barx,210),"%s • %d" % [DASHES[motion[mb+1]],motion[mb+2]],0,-1,18,COL[i])
@@ -275,13 +282,13 @@ func _draw() -> void:
 		draw_string(font, Vector2(480,215),"P%d: BREAK THROW (%d ticks)" % [2-hold[0],hold[1]],0,-1,22,Color.WHITE)
 	var controls := "P1 A/D W F/E G S | P2 arrows K/J L | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
 	if direct_link: controls = "A/D W F/E G S or pad | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
-	draw_string(font,Vector2(64,588),"D, DF, F+Heavy: Arc drive   |   D, DB, B+Light: Return kick (relative to facing)",0,-1,16,Color("#aabdc8"))
-	var style_hint := "Modern: Q / U / pad LB = Special; back + Special = Return kick (80% damage)"
+	draw_string(font,Vector2(64,588),"D, DF, F+Heavy: forward special   |   D, DB, B+Light: back special (relative to facing)",0,-1,16,Color("#aabdc8"))
+	var style_hint := "Modern: Q / U / pad LB = forward special; back + Special = back special (80% damage)"
 	if not direct_link and not latency_lab: style_hint += " | F1/F4 switch style + reset"
 	draw_string(font,Vector2(64,610),style_hint,0,-1,15,Color("#aabdc8"))
 	if not direct_link and not latency_lab:
-		var ids: PackedInt32Array = core.loadouts()
-		draw_string(font,Vector2(64,634),"Slot %s: P1 %s / P2 %s | F12 select slot • F10/F11 change + reset" % [SLOT_NAMES[selected_slot],core.strike_name(ids[selected_slot]),core.strike_name(ids[5+selected_slot])],0,-1,16,Color("#aabdc8"))
+		var ids := selected_ids
+		draw_string(font,Vector2(64,634),"Slot %s: P1 %s / P2 %s | F12 select slot • F10/F11 change + reset" % [SLOT_NAMES[selected_slot],core.strike_name(ids[selected_slot]),core.strike_name(ids[SLOT_NAMES.size()+selected_slot])],0,-1,16,Color("#aabdc8"))
 	draw_string(font,Vector2(64,658),"Crouch+Heavy: sweep | Light+Heavy: ground strike | Downed: Jump or direction+Jump to rise",0,-1,16,Color("#aabdc8"))
 	draw_string(font,Vector2(64,681),controls,0,-1,17,Color("#aabdc8"))
 	var stats: PackedInt64Array = core.rollback_stats()
