@@ -3,15 +3,37 @@
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Move { #[default] None=0, Light=1, Heavy=2, Low=3, Parry=4 }
+pub enum Move { #[default] None=0, Light=1, Heavy=2, Low=3, Parry=4, Throw=5, Dodge=6 }
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Stun { #[default] None=0, Hit=1, Block=2, Parried=3 }
+pub enum Stun { #[default] None=0, Hit=1, Block=2, Parried=3, Grabbed=4, Knockdown=5, Wakeup=6, ThrowRecovery=7, ThrowBreak=8 }
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ResultKind { #[default] None=0, Hit=1, Blocked=2, Parried=3, ParrySuccess=4 }
+pub enum ResultKind { #[default] None=0, Hit=1, Blocked=2, Parried=3, ParrySuccess=4, ThrowPending=5, ThrowHit=6, ThrowBroken=7, Dodged=8, DodgeSuccess=9 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level { Mid, Overhead, Low }
+
+pub const THROW_ACTIVE: u8 = 5;
+pub const THROW_TOTAL: u8 = 22;
+pub const THROW_RANGE: u32 = 80;
+pub const THROW_BREAK_TICKS: u8 = 5;
+pub const THROW_DAMAGE: u16 = 120;
+pub const THROW_RECOVERY: u8 = 12;
+pub const THROW_BREAK_RECOVERY: u8 = 10;
+pub const KNOCKDOWN_TICKS: u8 = 18;
+pub const WAKEUP_TICKS: u8 = 6;
+pub const DODGE_TOTAL: u8 = 16;
+
+pub fn throw_edge(bits:u8,previous:u8)->bool {
+    use crate::{GUARD,HEAVY};
+    bits&GUARD!=0 && bits & !previous & HEAVY != 0
+}
+pub fn protected(stun:Stun,left:u8)->bool {
+    left>0 && matches!(stun,Stun::Knockdown | Stun::Wakeup | Stun::Grabbed)
+}
+pub fn dodge_active(action:Move,age:u8)->bool {
+    action==Move::Dodge && (2..=6).contains(&age)
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct MoveData {
@@ -33,28 +55,32 @@ impl Move {
         }
     }
     pub fn total(self) -> u8 {
-        if self==Self::Parry { 18 } else { self.data().map_or(0, |d|d.total) }
+        match self { Self::Parry=>18,Self::Throw=>THROW_TOTAL,Self::Dodge=>DODGE_TOTAL,_=>self.data().map_or(0,|d|d.total) }
     }
 }
 
 /// Phase index for the HUD. Parry ages 1–4 are active.
 pub fn phase(action:Move,age:u8,stun:Stun,stun_left:u8) -> u8 {
     if stun_left>0 {
-        return match stun { Stun::Hit=>4,Stun::Block=>5,Stun::Parried=>6,Stun::None=>0 };
+        return match stun { Stun::Hit=>4,Stun::Block=>5,Stun::Parried=>6,Stun::Grabbed=>7,Stun::Knockdown=>8,Stun::Wakeup=>9,Stun::ThrowRecovery=>10,Stun::ThrowBreak=>11,Stun::None=>0 };
     }
     if action==Move::Parry { return if age<=4 { 2 } else { 3 }; }
+    if action==Move::Throw { return if age<THROW_ACTIVE {1}else if age==THROW_ACTIVE {2}else{3}; }
+    if action==Move::Dodge { return if age<2 {1}else if age<=6 {2}else{3}; }
     match action.data() {
         Some(data)=>if age<data.active { 1 } else if age==data.active { 2 } else { 3 },
         None=>0,
     }
 }
 
-/// The edge order is deliberate: guard+light = parry, heavy, crouch+light, light.
+/// Chord priority: throw, parry, dodge, then normal strikes.
 /// Holding attack does not retrigger. Simultaneous left/right cancels movement.
 pub fn requested(bits:u8,previous:u8,grounded:bool) -> Move {
-    use crate::{ATTACK,HEAVY,CROUCH,GUARD};
+    use crate::{ATTACK,HEAVY,CROUCH,GUARD,JUMP};
     let edge=bits & !previous;
+    if grounded && bits & CROUCH==0 && throw_edge(bits,previous) { return Move::Throw; }
     if grounded && bits & GUARD!=0 && bits & CROUCH==0 && edge & ATTACK!=0 { return Move::Parry; }
+    if grounded && bits & GUARD!=0 && bits & CROUCH==0 && edge & JUMP!=0 { return Move::Dodge; }
     if bits & GUARD!=0 { return Move::None; }
     if grounded && edge & HEAVY!=0 { return Move::Heavy; }
     if edge & ATTACK!=0 {
@@ -181,14 +207,141 @@ mod tests {
         for _ in 0..3 {whiff.step([0,0]);}
         whiff.step([HEAVY,0]); assert_eq!(whiff.fighters[0].action,Move::Light);
     }
+    fn grab(defender_input:u8)->State {
+        let mut s=close(); s.step([GUARD|HEAVY,defender_input]);
+        for _ in 1..THROW_ACTIVE {s.step([0,defender_input]);}
+        s
+    }
+    #[test]
+    fn throw_bypasses_guard_and_has_real_break_window() {
+        let mut s=grab(GUARD);
+        assert_eq!(s.throw_hold.unwrap().remaining,THROW_BREAK_TICKS);
+        assert_eq!(s.fighters[1].health,1000);
+        let x=s.fighters[1].x;
+        for _ in 1..THROW_BREAK_TICKS {s.step([0,LEFT|JUMP]);}
+        assert_eq!(s.fighters[1].health,1000);
+        assert_eq!(s.fighters[1].x,x);
+        s.step([0,0]);
+        assert_eq!(s.throw_hold,None);
+        assert_eq!(s.fighters[1].health,1000-THROW_DAMAGE);
+        assert_eq!(s.fighters[1].stun,Stun::Knockdown);
+        assert_eq!(s.fighters[0].stun,Stun::ThrowRecovery);
+        assert_eq!(s.fighters[1].stun_left,KNOCKDOWN_TICKS);
+    }
+    #[test]
+    fn throw_tech_last_frame_and_simultaneous_throw() {
+        let mut s=grab(GUARD);
+        for _ in 1..THROW_BREAK_TICKS {s.step([0,GUARD]);}
+        s.step([0,GUARD|HEAVY]);
+        assert_eq!(s.throw_hold,None);
+        assert_eq!(s.fighters.map(|f| f.health),[1000,1000]);
+        assert!(s.fighters.iter().all(|f| f.stun==Stun::ThrowBreak && f.result==ResultKind::ThrowBroken));
+        let s=grab(GUARD|HEAVY);
+        assert_eq!(s.throw_hold,None);
+        assert!(s.fighters.iter().all(|f| f.stun==Stun::ThrowBreak));
+    }
+    #[test]
+    fn held_heavy_cannot_tech_and_contact_edge_can() {
+        let mut s=grab(HEAVY);
+        assert!(s.throw_hold.is_some());
+        for _ in 0..THROW_BREAK_TICKS {s.step([0,GUARD|HEAVY]);}
+        assert_eq!(s.fighters[1].health,880); // no fresh heavy edge
+        let mut s=close(); s.step([GUARD|HEAVY,0]);
+        for _ in 1..THROW_ACTIVE-1 {s.step([0,0]);}
+        s.step([0,GUARD|HEAVY]);
+        assert_eq!(s.throw_hold,None);
+        assert_eq!(s.fighters[1].stun,Stun::ThrowBreak);
+    }
+    #[test]
+    fn strikes_beat_same_frame_throw_and_air_stun_are_not_grabbable() {
+        let mut s=close(); s.step([GUARD|HEAVY,0]); s.step([0,ATTACK]);
+        for _ in 0..3 {s.step([0,0]);}
+        assert_eq!(s.throw_hold,None);
+        assert_eq!(s.fighters[0].health,920);
+        assert_eq!(s.fighters[0].stun,Stun::Hit);
+        let s=grab(JUMP); assert_eq!(s.throw_hold,None);
+        let mut s=close(); s.fighters[1].stun=Stun::Block; s.fighters[1].stun_left=10;
+        s.step([GUARD|HEAVY,GUARD]);
+        for _ in 1..THROW_ACTIVE {s.step([0,GUARD]);}
+        assert_eq!(s.throw_hold,None);
+    }
+    #[test]
+    fn dodge_evades_strike_in_window_but_not_throw_or_recovery() {
+        let mut s=close(); s.step([ATTACK,0]); s.step([0,GUARD|JUMP]);
+        for _ in 0..2 {s.step([0,0]);}
+        assert_eq!(s.fighters[1].health,1000);
+        assert_eq!(s.fighters[0].result,ResultKind::Dodged);
+        assert_eq!(s.fighters[1].result,ResultKind::DodgeSuccess);
+        assert_eq!(s.fighters[1].y,0);
+        let mut s=close(); s.step([HEAVY,GUARD|JUMP]);
+        for _ in 0..6 {s.step([0,0]);}
+        assert_eq!(s.fighters[1].health,860);
+        let mut s=close(); s.step([GUARD|HEAVY,0]); s.step([0,GUARD|JUMP]);
+        for _ in 0..3 {s.step([0,0]);}
+        assert!(s.throw_hold.is_some());
+    }
+    #[test]
+    fn knockdown_and_wakeup_are_bounded_and_protected() {
+        let mut s=grab(0);
+        for _ in 0..THROW_BREAK_TICKS {s.step([0,0]);}
+        let health=s.fighters[1].health;
+        for i in 0..KNOCKDOWN_TICKS {
+            if i==KNOCKDOWN_TICKS-1 {
+                s.fighters[0].action=Move::Light;
+                s.fighters[0].age=3;
+                s.fighters[0].stun=Stun::None;
+                s.fighters[0].stun_left=0;
+            }
+            s.step([0,JUMP|HEAVY]);
+        }
+        assert_eq!(s.fighters[1].health,health);
+        assert_eq!(s.fighters[1].stun,Stun::Wakeup);
+        assert_eq!(s.fighters[1].stun_left,WAKEUP_TICKS);
+        for i in 0..WAKEUP_TICKS {
+            if i==WAKEUP_TICKS-1 {
+                s.fighters[0].action=Move::Throw;
+                s.fighters[0].age=THROW_ACTIVE-1;
+            }
+            s.step([0,GUARD|HEAVY]);
+        }
+        assert_eq!(s.fighters[1].stun,Stun::None);
+        assert_eq!(s.throw_hold,None);
+        assert_eq!(s.fighters[1].health,health);
+        s.step([0,0]);s.step([0,JUMP]);
+        assert!(s.fighters[1].y>0);
+    }
+    #[test]
+    fn timer_expires_during_grab_without_late_damage() {
+        let mut s=close(); s.remaining=THROW_ACTIVE as u32+1;
+        s.step([GUARD|HEAVY,0]);
+        for _ in 0..THROW_ACTIVE {s.step([0,0]);}
+        assert_eq!(s.remaining,0); assert_eq!(s.throw_hold,None);
+        assert_eq!(s.fighters[1].health,1000);
+        for _ in 0..10 {s.step([0,0]);}
+        assert_eq!(s.fighters[1].health,1000);
+    }
+    #[test]
+    fn rollback_late_throw_tech_reverses_knockdown() {
+        use crate::rollback::Session;
+        let s=close(); let mut a=Session::new(s,32); let mut truth=Session::new(s,32);
+        for frame in 0..20u64 {
+            let input=if frame==0 {GUARD|HEAVY}else{0};
+            a.advance([input,0]).unwrap();
+            truth.advance([input,if frame==8 {GUARD|HEAVY}else{0}]).unwrap();
+        }
+        assert_eq!(a.state().fighters[1].health,880);
+        a.correct(8,[0,GUARD|HEAVY]).unwrap();
+        assert_eq!(a.state(),truth.state());
+        assert_eq!(a.state().fighters[1].health,1000);
+    }
     #[test]
     fn mixed_moves_rollback_and_replay_stay_deterministic() {
         let mut lab=LatencyLab::new(State::default());
         let mut truth=State::default();
         let mut trace=Vec::new();
         for f in 0..300u64 {
-            let a=match f%41 {0=>HEAVY,12=>ATTACK|CROUCH,24=>ATTACK,_=>RIGHT};
-            let b=match f%37 {0=>GUARD|ATTACK,8..=15=>GUARD|CROUCH,25=>HEAVY,_=>LEFT};
+            let a=match f%41 {0=>GUARD|HEAVY,12=>ATTACK|CROUCH,24=>ATTACK,32=>GUARD|JUMP,_=>RIGHT};
+            let b=match f%37 {0=>GUARD|ATTACK,8..=15=>GUARD|CROUCH,25=>GUARD|HEAVY,31=>GUARD|JUMP,_=>LEFT};
             lab.step(a,b).unwrap();
             let before=truth.tick; truth.step([a,b]);
             if truth.tick!=before {trace.push([a,b]);}
@@ -197,6 +350,6 @@ mod tests {
         assert_eq!(lab.peer().state(),truth);
         let replay=Replay::from_inputs(trace).unwrap();
         assert_eq!(Replay::decode(&replay.encode()).unwrap().state_at(replay.len()).unwrap(),truth);
-        assert_eq!(truth.canonical_bytes()[0],2);
+        assert_eq!(truth.canonical_bytes()[0],3);
     }
 }
