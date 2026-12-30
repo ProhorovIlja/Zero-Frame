@@ -12,10 +12,11 @@ var modern_mode := false
 var special_mode := false
 var alternate_mode := false
 var profile_mode := false
+var appearance_mode := false
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 4 and (args.size() != 5 or args[4] not in ["custom","late","commands","modern","specials","alternates","profiles"]):
+	if args.size() != 4 and (args.size() != 5 or args[4] not in ["custom","late","commands","modern","specials","alternates","profiles","appearance"]):
 		push_error("Expected local_port remote_port session player")
 		quit(2)
 		return
@@ -24,7 +25,14 @@ func _initialize() -> void:
 	command_mode = args.size() == 5 and args[4] == "commands"
 	special_mode = args.size() == 5 and args[4] == "specials"
 	alternate_mode = args.size() == 5 and args[4] == "alternates"
-	profile_mode = args.size() == 5 and args[4] == "profiles"
+	appearance_mode = args.size() == 5 and args[4] == "appearance"
+	profile_mode = args.size() == 5 and (args[4] == "profiles" or appearance_mode)
+	if appearance_mode:
+		var looks := PackedInt32Array([95,24])
+		if not bridge.configure_appearances(looks) or not reference.configure_appearances(looks):
+			push_error("Appearance setup failed")
+			quit(23)
+			return
 	if profile_mode:
 		var profiles := PackedInt32Array([1,2])
 		if not bridge.configure_profiles(profiles) or not reference.configure_profiles(profiles):
@@ -60,6 +68,10 @@ func _initialize() -> void:
 		var bits := input_pair(i)
 		reference.step(bits[0],bits[1])
 		if profile_mode:
+			if appearance_mode and reference.fighter_appearances() != PackedInt32Array([95,24]):
+				push_error("Profile setup changed appearance")
+				quit(24)
+				return
 			if (i == 0 and (reference.snapshot()[2] != -90 or reference.snapshot()[7] != 94 or reference.snapshot()[4] != 900 or reference.snapshot()[9] != 1100)) or (i == 11 and reference.snapshot()[7]-reference.snapshot()[2] != 48) or (i == 15 and reference.snapshot()[9] != 1020) or (i == 63 and reference.snapshot()[4] != 820):
 				push_error("Profile trace failed to verify movement, pushboxes and damage")
 				quit(22)
