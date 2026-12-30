@@ -69,12 +69,16 @@ pub fn dodge_active(action:Move,age:u8)->bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MoveData {
     pub active: u8,
+    pub active_ticks: u8,
     pub total: u8,
     pub damage: u16,
     pub range: u32,
     pub hitstun: u8,
     pub blockstun: u8,
     pub level: Level,
+}
+impl MoveData {
+    pub fn active_last(self)->u8 {self.active+self.active_ticks-1}
 }
 impl Move {
     pub fn data(self) -> Option<MoveData> {
@@ -97,7 +101,7 @@ pub fn phase_with_data(action:Move,age:u8,stun:Stun,stun_left:u8,data:Option<Mov
     if action==Move::Throw { return if age<THROW_ACTIVE {1}else if age==THROW_ACTIVE {2}else{3}; }
     if action==Move::Dodge { return if age<2 {1}else if age<=6 {2}else{3}; }
     match data {
-        Some(data)=>if age<data.active { 1 } else if age==data.active { 2 } else { 3 },
+        Some(data)=>if age<data.active { 1 } else if age<=data.active_last() { 2 } else { 3 },
         None=>0,
     }
 }
@@ -858,6 +862,6 @@ mod tests {
         assert_eq!(lab.peer().state(),truth);
         let replay=Replay::from_inputs(trace).unwrap();
         assert_eq!(Replay::decode(&replay.encode()).unwrap().state_at(replay.len()).unwrap(),truth);
-        assert_eq!(truth.canonical_bytes()[0],9);
+        assert_eq!(truth.canonical_bytes()[0],10);
     }
 }
