@@ -4,6 +4,7 @@ var core: Object
 var snapshot := PackedInt32Array()
 var paused := false
 var latency_lab := false
+var direct_link := false
 var simulation_error := false
 const COL := [Color("#61d9cb"), Color("#f19276")]
 const KEYMAP := [[KEY_A, KEY_D, KEY_F, KEY_W, KEY_G], [KEY_LEFT, KEY_RIGHT, KEY_K, KEY_UP, KEY_L]]
@@ -15,6 +16,18 @@ func _ready() -> void:
 		get_tree().quit(1)
 		return
 	core = ClassDB.instantiate("CombatBridge")
+	for arg in OS.get_cmdline_user_args():
+		if not arg.begins_with("--net="): continue
+		var fields := arg.trim_prefix("--net=").split(",")
+		if fields.size() != 4 or not fields[0].is_valid_int() or not fields[1].is_valid_int() or not fields[2].is_valid_int() or not fields[3].is_valid_int():
+			push_error("Expected --net=local_port,remote_port,session,player (0 or 1)")
+			get_tree().quit(2)
+			return
+		direct_link = core.start_loopback(int(fields[0]),int(fields[1]),int(fields[2]),int(fields[3]))
+		if not direct_link:
+			push_error("Could not start private loopback link")
+			get_tree().quit(2)
+			return
 	snapshot = core.snapshot()
 	queue_redraw()
 
@@ -34,14 +47,15 @@ func input_bits(player: int) -> int:
 
 func _physics_process(_dt: float) -> void:
 	if core == null or paused: return
-	if not core.step(input_bits(0), input_bits(1)):
+	var local := input_bits(0)
+	if not core.step(local, local if direct_link else input_bits(1)):
 		simulation_error = true
 		paused = true
 	snapshot = core.snapshot()
 	queue_redraw()
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if core == null or not event.is_pressed() or event.is_echo(): return
+	if core == null or direct_link or not event.is_pressed() or event.is_echo(): return
 	if event.physical_keycode == KEY_R:
 		core.reset()
 		simulation_error = false
@@ -82,15 +96,21 @@ func _draw() -> void:
 		if snapshot[base+3] == 4:
 			draw_rect(Rect2(pos.x+(0 if snapshot[base+4]>0 else -66),pos.y-68,66,34),Color(1,0.8,0.25,0.45))
 	draw_string(font,Vector2(610,110),str(ceili(snapshot[1]/60.0)),0,-1,34,Color.WHITE)
-	draw_string(font,Vector2(64,687),"P1 A/D W F G     P2 arrows K L     Pads: d-pad/stick, A jump, X attack, RB guard     R reset",0,-1,17,Color("#aabdc8"))
+	var controls := "P1 A/D W F G     P2 arrows K L     Pads: d-pad/stick, A jump, X attack, RB guard     R reset"
+	if direct_link: controls = "Local fighter: A/D W F G or first gamepad  •  Exit both clients to restart"
+	draw_string(font,Vector2(64,687),controls,0,-1,17,Color("#aabdc8"))
 	var stats: PackedInt64Array = core.rollback_stats()
 	var mode_text := "LOCAL • T: simulated latency (resets)"
 	if latency_lab:
 		mode_text = "SIMULATED LINK • frame %d | confirmed before %d | corrections %d | replayed %d | pending %d • T: local" % [stats[1],stats[2],stats[3],stats[4],stats[5]]
+	if direct_link:
+		var net: PackedInt64Array = core.net_stats()
+		mode_text = "LOOPBACK P%d • %s | frame %d | confirmed %d | rollback %d | unacked %d" % [net[1]+1,"READY" if net[0] else "WAITING",stats[1],stats[2],stats[3],net[3]]
 	draw_string(font,Vector2(64,150),mode_text,0,-1,17,Color("#aabdc8"))
 	if paused or snapshot[1] == 0 or snapshot[4] == 0 or snapshot[9] == 0:
 		var message := "ROUND OVER — R to reset"
-		if latency_lab and stats[2] < snapshot[0]: message = "PREDICTED ROUND END"
+		if direct_link: message = "ROUND OVER — exit both clients"
+		if (latency_lab or direct_link) and stats[2] < snapshot[0]: message = "PREDICTED ROUND END"
 		if paused: message = "PAUSED"
-		if simulation_error: message = "SIMULATION ERROR — R to reset"
+		if simulation_error: message = "SIMULATION ERROR — exit both clients" if direct_link else "SIMULATION ERROR — R to reset"
 		draw_string(font,Vector2(430,300),message,0,-1,28,Color.WHITE)
