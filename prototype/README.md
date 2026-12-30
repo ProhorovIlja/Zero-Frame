@@ -94,3 +94,54 @@ mode. No public network or remote endpoint is contacted.
 Further reference: [GGRS main loop](https://github.com/gschup/ggrs/blob/main/docs/main-loop.md)
 and [Rust UDP sockets](https://doc.rust-lang.org/std/net/struct.UdpSocket.html).
 GGRS is a candidate for comparison, not an installed dependency.
+
+## Private two-client loopback (experimental)
+
+The transport exchanges a small version/rules/initial-state control message,
+then resends its bounded window of unacknowledged input frames. Cumulative
+acknowledgements are validated against the offered boundary, older ACKs are
+ignored, and future inputs are buffered within 32 frames. The control messages
+carry acknowledgements even if simulation is stalled. Both send and prediction
+windows stall rather than silently drop required inputs. Old confirmed frames
+outside history are ignored, including conflicting copies that can no longer
+be checked. Input packets are preflighted before mutation.
+
+Build as above, then manually run a bounded integration test (Python 3 required):
+
+```sh
+python3 prototype/test_two_clients.py
+```
+
+This launches two independent Godot headless processes using two transient
+localhost ports and a fresh session number. Both run 180 frames, compare the
+native checksum against an offline reference, and wait for both input
+boundaries to confirm before exiting. The parent cleans up both child
+processes on success or failure.
+
+For an interactive test, start two separate terminals in the repository root:
+
+```sh
+godot --path prototype/client -- --net=32101,32102,97531,0
+```
+
+```sh
+godot --path prototype/client -- --net=32102,32101,97531,1
+```
+
+Use a new matching positive session number each match and two available ports.
+Each client uses P1 keyboard controls or its first connected pad for its
+assigned fighter. R/T/Escape do not change simulation state in direct mode;
+exit both clients and restart to play another match. Only one focused window
+can receive keyboard input normally, so two physical players on one computer
+may need a separate arrangement. The loopback listener binds only 127.0.0.1.
+
+The loss/reorder test models a 20% periodic drop pattern plus a 45-tick complete
+outage, delayed and duplicate packets. It verifies eventual convergence and
+acknowledgement drain. The independent-client test uses actual localhost UDP
+without modeled network loss. Neither is proof of public Internet reliability.
+Handshake identity is not authentication; the rules revision is manually
+maintained; there is no secure session negotiation, NAT traversal, congestion
+control, disconnect timeout, pacing, desync recovery or matchmaking yet.
+GGRS design references: [main loop](https://github.com/gschup/ggrs/blob/main/docs/main-loop.md),
+[changelog](https://github.com/gschup/ggrs/blob/main/CHANGELOG.md). This
+implementation does not include GGRS code.
