@@ -164,3 +164,7 @@ mod defense_tests {
 }
 
 pub mod rollback;
+
+pub mod peer;
+
+pub mod wire;
