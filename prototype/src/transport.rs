@@ -11,7 +11,7 @@ const MAX_CHECK_BACKLOG: u64 = 64;
 pub const MAX_LEAD: u64 = 8;
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 // Bump on incompatible combat rules, serialization or session protocol changes.
-const RULES_REVISION: u16 = 5;
+const RULES_REVISION: u16 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error { Configuration, Format, Context, Rules, AckAhead, Future, Conflict, Simulation, Desync, Checkpoint, Timeout }
@@ -338,6 +338,8 @@ mod tests {
             if f==15 { assert_eq!(trace.hitstop,3); }
             if f==16 { assert_eq!(trace.fighters[0].buffered,crate::combat::Move::Heavy); }
             if f==25 { assert_eq!(trace.fighters[1].health,801); }
+            if f==52 { assert_eq!(trace.fighters[0].motion.dash,crate::movement::Dash::Back); }
+            if f==65 { assert_eq!(trace.fighters[0].motion.dash,crate::movement::Dash::Air); }
         }
         let mut queue=Vec::<(u64,u8,Vec<u8>)>::new();
         let mut seq=0u64; let mut dropped=0; let mut duplicates=0;
@@ -443,6 +445,7 @@ mod tests {
     fn input(player:u8,f:u64)->u8 {
         if f<12 {return if player==0 {RIGHT}else{LEFT};}
         if f<50 {return if player==0 && f==12 {ATTACK}else if player==0 && f==16 {HEAVY}else{0};}
+        if f<85 {return if player!=0 {0}else{match f {50|52=>LEFT,62=>JUMP,63|65=>RIGHT,_=>0}};}
         if player==0 { if f%41==0 { GUARD|HEAVY } else if f%19==0 { ATTACK|CROUCH } else { RIGHT } }
         else { if f%29==0 { GUARD|JUMP } else if f%37==0 { GUARD|ATTACK } else if f%7==0 { GUARD|CROUCH } else { LEFT } }
     }
