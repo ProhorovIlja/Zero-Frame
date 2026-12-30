@@ -228,6 +228,17 @@ impl CombatBridge {
         PackedInt32Array::from(data.as_slice())
     }
 
+    // Per fighter: DP candidate and exact charge progress/threshold.
+    #[func]
+    fn alternate_command_status(&self) -> PackedInt32Array {
+        let state=self.mode.state();
+        let mut data=[0i32;6];
+        for (i,f) in state.fighters.iter().enumerate() {
+            data[i*3..i*3+3].copy_from_slice(&[i32::from(f.command.dp),i32::from(f.command.charge),i32::from(zero_frame_core::commands::CHARGE_TICKS)]);
+        }
+        PackedInt32Array::from(data.as_slice())
+    }
+
     // Shared impact freeze and each fighter's pending strike and lifetime.
     #[func]
     fn input_buffer_status(&self) -> PackedInt32Array {
