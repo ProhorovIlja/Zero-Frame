@@ -17,39 +17,56 @@ pub struct Fighter {
     pub action: Move, pub stun: Stun, pub stun_left: u8, pub result: ResultKind,
     // Damage taken during the latest hit sequence, for the training display.
     pub combo_hits: u8, pub combo_damage: u16,
+    pub buffered: Move, pub buffer_left: u8, pub buffer_cancel: bool,
 }
 impl Fighter {
     fn start(&mut self, action:Move) {
-        self.action=action; self.age=1; self.result=ResultKind::None;
+        self.clear_buffer(); self.action=action; self.age=1; self.result=ResultKind::None;
+    }
+    fn clear_buffer(&mut self) { self.buffered=Move::None; self.buffer_left=0; self.buffer_cancel=false; }
+    fn capture(&mut self, requested:Move, bits:u8, during_stop:bool) {
+        if bits&GUARD!=0 { self.clear_buffer(); }
+        if requested.data().is_some() {
+            self.buffered=requested; self.buffer_left=combat::BUFFER_TICKS;
+            self.buffer_cancel=during_stop && self.action==Move::Light && self.result==ResultKind::Hit;
+        } else if requested!=Move::None || (bits & !self.previous & JUMP!=0) {
+            self.clear_buffer();
+        }
+    }
+    fn age_buffer(&mut self) {
+        if self.buffer_left>0 { self.buffer_left-=1; }
+        if self.buffer_left==0 { self.clear_buffer(); }
     }
     fn clear_action(&mut self) { self.action=Move::None; self.age=0; }
     fn apply_stun(&mut self, kind:Stun, duration:u8) {
-        self.clear_action(); self.stun=kind; self.stun_left=duration;
+        self.clear_action(); self.clear_buffer(); self.stun=kind; self.stun_left=duration;
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThrowHold { pub attacker:u8, pub remaining:u8 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct State { pub tick:u32,pub remaining:u32,pub fighters:[Fighter;2],pub throw_hold:Option<ThrowHold> }
+pub struct State { pub tick:u32,pub remaining:u32,pub fighters:[Fighter;2],pub throw_hold:Option<ThrowHold>,pub hitstop:u8 }
 impl Default for State {
     fn default() -> Self {
         let f = Fighter { x:-100,y:0,vy:0,health:1000,age:0,facing:1,previous:0,
-            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0 };
-        Self { tick:0,remaining:ROUND_TICKS,fighters:[f,Fighter { x:100,facing:-1,..f }],throw_hold:None }
+            action:Move::None,stun:Stun::None,stun_left:0,result:ResultKind::None,combo_hits:0,combo_damage:0,buffered:Move::None,buffer_left:0,buffer_cancel:false };
+        Self { tick:0,remaining:ROUND_TICKS,fighters:[f,Fighter { x:100,facing:-1,..f }],throw_hold:None,hitstop:0 }
     }
 }
 impl State {
     pub fn reset(&mut self) { *self = Self::default(); }
-    /// Canonical encoding v3 includes all combat state, independent of struct padding.
+    /// Canonical encoding v4 includes all combat state, independent of struct padding.
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        let mut b=vec![3];
+        let mut b=vec![4];
         b.extend(self.tick.to_le_bytes()); b.extend(self.remaining.to_le_bytes());
+        b.push(self.hitstop);
         b.extend(self.throw_hold.map_or([0,0,0],|h|[1,h.attacker,h.remaining]));
         for f in self.fighters {
             b.extend(f.x.to_le_bytes()); b.extend(f.y.to_le_bytes()); b.extend(f.vy.to_le_bytes());
             b.extend(f.health.to_le_bytes());
             b.extend([f.age,f.facing as u8,f.previous,f.action as u8,f.stun as u8,f.stun_left,f.result as u8,f.combo_hits]);
             b.extend(f.combo_damage.to_le_bytes());
+            b.extend([f.buffered as u8,f.buffer_left,u8::from(f.buffer_cancel)]);
         }
         b
     }
@@ -60,6 +77,16 @@ impl State {
     pub fn step(&mut self,input:[u8;2]) {
         if self.remaining==0 || self.fighters.iter().any(|f| f.health==0) { return; }
         let input=input.map(|b|b&INPUT_MASK);
+        if self.hitstop>0 {
+            for (f,bits) in self.fighters.iter_mut().zip(input) {
+                let requested=combat::requested(bits,f.previous,f.y==0);
+                f.capture(requested,bits,true);
+                f.previous=bits;
+            }
+            self.hitstop-=1;
+            self.advance_clock();
+            return;
+        }
         if let Some(hold)=self.throw_hold {
             self.step_throw_hold(hold,input);
             self.advance_clock();
@@ -68,6 +95,9 @@ impl State {
         let old=self.fighters;
         for (f,bits) in self.fighters.iter_mut().zip(input) {
             let requested=combat::requested(bits,f.previous,f.y==0);
+            // Preserve a fresh strike edge, even if this tick is locked.
+            f.capture(requested,bits,false);
+            let queued=if f.buffer_left>0 && (f.y==0 || f.buffered==Move::Light) {f.buffered}else{Move::None};
             // The tick after the declared final age is immediately actionable.
             if f.stun_left==0 && f.action!=Move::None && f.age>=f.action.total() { f.clear_action(); }
             if f.stun_left>0 {
@@ -79,8 +109,8 @@ impl State {
             } else if f.action!=Move::None {
                 // One hit-confirm-only cancel, from Light into Heavy or Low.
                 if f.action==Move::Light && f.result==ResultKind::Hit && (4..=6).contains(&f.age) &&
-                    matches!(requested,Move::Heavy | Move::Low) {
-                    f.start(requested);
+                    matches!(queued,Move::Heavy | Move::Low) && (requested==queued || f.buffer_cancel) {
+                    f.start(queued);
                 } else { f.age+=1; }
             } else {
                 if bits & (GUARD|CROUCH)==0 {
@@ -88,11 +118,13 @@ impl State {
                     f.x=(f.x+dx*8).clamp(-1000,1000);
                 }
                 if requested!=Move::None { f.start(requested); }
+                else if queued!=Move::None { f.start(queued); }
                 else if f.y==0 && bits & (GUARD|CROUCH)==0 && bits&JUMP!=0 && f.previous&JUMP==0 { f.vy=24; }
             }
             f.y=(f.y+f.vy).max(0);
             f.vy=if f.y==0 {0}else{f.vy-2};
             f.previous=bits;
+            f.age_buffer();
         }
         if self.fighters.iter().all(|f|f.y<48) {
             let (l,r)=if old[0].x<=old[1].x {(0,1)}else{(1,0)};
@@ -137,6 +169,7 @@ impl State {
         for (i,contact) in contacts.into_iter().enumerate() {
             let Some((data,result))=contact else {continue};
             let defender=1-i;
+            self.hitstop=self.hitstop.max(combat::impact_stop(current[i].action,result));
             self.fighters[i].result=result;
             match result {
                 ResultKind::Parried=>{
@@ -212,6 +245,10 @@ impl State {
 
     fn advance_clock(&mut self) {
         self.tick+=1; self.remaining-=1;
+        if self.remaining==0 || self.fighters.iter().any(|f| f.health==0) {
+            self.hitstop=0;
+            for f in &mut self.fighters { f.clear_buffer(); }
+        }
         if self.remaining==0 && self.throw_hold.take().is_some() {
             // Unresolved grabs do not deal damage after the match timer expires.
             for f in &mut self.fighters { f.stun=Stun::None; f.stun_left=0; f.result=ResultKind::None; }
