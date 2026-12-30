@@ -141,7 +141,46 @@ acknowledgement drain. The independent-client test uses actual localhost UDP
 without modeled network loss. Neither is proof of public Internet reliability.
 Handshake identity is not authentication; the rules revision is manually
 maintained; there is no secure session negotiation, NAT traversal, congestion
-control, disconnect timeout, pacing, desync recovery or matchmaking yet.
+control, automatic desync recovery or matchmaking yet. See the following
+section for experimental liveness, frame pacing and confirmed checksums.
 GGRS design references: [main loop](https://github.com/gschup/ggrs/blob/main/docs/main-loop.md),
 [changelog](https://github.com/gschup/ggrs/blob/main/CHANGELOG.md). This
 implementation does not include GGRS code.
+
+## Confirmed checksums, pacing and timeout (control protocol v2)
+
+The control datagram is now 64 bytes, incompatible with v1. The input datagram
+format is unchanged. Rules revision is 2. Clients must run the same build.
+Every 8 confirmed simulation frames, the endpoint records a diagnostic checksum
+of the state at that boundary, never the predicted state. A stop-and-wait
+exchange repeats each checkpoint until the other client reports verification;
+both peers retire only checkpoints acknowledged in both directions. A backlog
+of 64 frames causes a stall rather than silently abandoning checks. A mismatch
+is terminal for the detecting endpoint; neither speculative state nor an
+unverified checksum advances its confirmation boundary. This is diagnostic
+desync detection, not cryptographic authentication, evidence for ranked
+results, or automatic state recovery.
+
+The sender also advertises its session frame. The client cannot advance more
+than eight frames beyond the most recent accepted remote frame. This simple
+hard cap is a conservative prototype, not adaptive time synchronization. All
+I/O continues during a pacing stall.
+
+During active loopback polling, five seconds without an accepted datagram
+causes a sticky timeout (also applies while waiting for handshake). The client
+halts instead of assigning a winner. It uses a monotonic clock and no threads.
+The Godot HUD shows verified boundary, peer frame, and explicit timeout or
+desync status. Restart both clients after an error.
+
+The manual two-client test now requires both peers to verify checkpoints
+through frame 176 during a 180-frame match, then compares the full final
+checksum to an offline reference. It additionally runs one client against a
+silent localhost socket to validate the real wall-clock timeout. Unit tests
+inject a corrupted confirmed checksum, hold a check until its inputs are
+confirmed, and verify pacing stall/resume. These tests are not proof of
+cross-platform determinism or resistance to malicious peers.
+
+References: [GGRS main loop](https://github.com/gschup/ggrs/blob/main/docs/main-loop.md),
+[bevy_ggrs desync debugging](https://github.com/gschup/bevy_ggrs/blob/main/docs/debugging-desyncs.md),
+[Rust Instant](https://doc.rust-lang.org/std/time/struct.Instant.html).
+No external code copied. Timing and checkpoint constants remain experimental.
