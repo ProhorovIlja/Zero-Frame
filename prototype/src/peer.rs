@@ -1,8 +1,8 @@
 //! Transport-independent two-player rollback prediction. No sockets or wall clock.
-use crate::{rollback::Session, State, ATTACK, GUARD, JUMP, LEFT, RIGHT};
+use crate::{rollback::Session, State};
 use std::collections::VecDeque;
 
-const MASK: u8 = LEFT | RIGHT | ATTACK | JUMP | GUARD;
+const MASK: u8 = crate::INPUT_MASK;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error { InvalidPlayer, InvalidCapacity, InvalidInput, Expired, Future, Conflict, WindowFull, Internal }
 
@@ -137,6 +137,7 @@ impl LatencyLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ATTACK,GUARD,JUMP,LEFT,RIGHT};
     #[test]
     fn predicts_last_known_and_replays_suffix() {
         let mut p = Peer::new(State::default(),0,8).unwrap();
@@ -214,10 +215,10 @@ mod tests {
         assert!(matches!(Peer::new(State::default(),2,32),Err(Error::InvalidPlayer)));
         assert!(matches!(Peer::new(State::default(),0,0),Err(Error::InvalidCapacity)));
         let mut p=Peer::new(State::default(),0,4).unwrap();
-        assert_eq!(p.advance(32,None),Err(Error::InvalidInput));
+        assert_eq!(p.advance(128,None),Err(Error::InvalidInput));
         assert_eq!(p.frame(),0);
         p.advance(0,None).unwrap();
-        assert_eq!(p.receive(0,32),Err(Error::InvalidInput));
+        assert_eq!(p.receive(0,128),Err(Error::InvalidInput));
         assert_eq!(p.pending(),1);
     }
 }
