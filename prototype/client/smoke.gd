@@ -132,6 +132,25 @@ func _initialize() -> void:
 	c.step(0,8)
 	ok = check(c.snapshot()[9] == 910 and c.frame_data()[3] == 9,"same-frame quick rise evades ground attack") and ok
 	if ok: print("GROUND_GAME_SMOKE=PASS")
+	# Combo escape: queue during second hitstop, spend once and separate.
+	c.reset()
+	for i in range(12): c.step(2,1)
+	c.step(4,0)
+	for i in range(3): c.step(0,0)
+	c.step(32,0)
+	for i in range(9): c.step(0,0)
+	ok = check(c.snapshot()[9] == 801 and c.escape_status()[4] == 1,"escape eligible after combo") and ok
+	c.step(0,24)
+	ok = check(c.escape_status()[5] == 1 and c.escape_status()[3] == 1,"escape queued during stop") and ok
+	for i in range(4): c.step(0,0)
+	c.step(0,0)
+	ok = check(c.frame_data()[3] == 12 and c.escape_status()[3] == 0,"escape consumes charge at startup") and ok
+	var before_gap: int = c.snapshot()[7]-c.snapshot()[2]
+	for i in range(3): c.step(0,0)
+	ok = check(c.snapshot()[9] == 801 and c.frame_data()[14] == 12 and c.frame_data()[6] == 16 and c.snapshot()[7]-c.snapshot()[2] == before_gap+96,"escape pulse neutral separation") and ok
+	c.reset()
+	ok = check(c.escape_status()[0] == 1 and c.escape_status()[3] == 1,"round reset restores charges") and ok
+	if ok: print("COMBO_ESCAPE_SMOKE=PASS")
 	# Compare the full native state, not just displayed coordinates.
 	var local: Object = ClassDB.instantiate("CombatBridge")
 	c.set_latency_lab(true)
@@ -147,9 +166,15 @@ func _initialize() -> void:
 		elif i < 110:
 			a = 2
 			b = 1
-		elif i < 150:
+		elif i < 146:
 			a = 96 if i == 110 else (36 if i == 133 else 0)
 			b = 10 if i == 139 else 0
+		elif i < 155:
+			a = 2
+			b = 1
+		elif i < 185:
+			a = 4 if i == 155 else (32 if i == 159 else 0)
+			b = 24 if i == 169 else 0
 		ok = check(local.step(a,b) and c.step(a,b), "latency step") and ok
 		if i == 25:
 			ok = check(local.snapshot()[9] == 801,"latency reference exercises hitstop combo") and ok
@@ -161,6 +186,12 @@ func _initialize() -> void:
 			ok = check(local.snapshot()[9] == 666 and local.ground_status()[3] == 1,"latency reference ground hit") and ok
 		if i == 139:
 			ok = check(local.ground_status()[4] == 1,"latency reference recovery roll") and ok
+		if i == 168:
+			ok = check(local.snapshot()[9] == 467 and local.escape_status()[4] == 1,"latency reference second combo") and ok
+		if i == 169:
+			ok = check(local.escape_status()[5] == 1,"latency reference queued escape") and ok
+		if i == 177:
+			ok = check(local.frame_data()[14] == 12 and local.escape_status()[3] == 0,"latency reference escape success") and ok
 	ok = check(c.flush_latency_lab(), "latency drain") and ok
 	var stats: PackedInt64Array = c.rollback_stats()
 	ok = check(c.checksum() == local.checksum() and stats[1] == 600 and stats[2] == 600 and stats[3] > 0 and stats[5] == 0, "rollback convergence") and ok
