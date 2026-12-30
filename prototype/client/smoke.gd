@@ -40,7 +40,7 @@ func _initialize() -> void:
 	for i in range(3): geom.step(0,0)
 	boxes = geom.collision_boxes()
 	var ax: int = geom.snapshot()[2]
-	ok = check(boxes.size() == 42 and boxes.slice(18,24) == PackedInt32Array([0,1,ax,38,ax+100,68]),"active strike world rectangle") and ok
+	ok = check(boxes.size() == 42 and boxes.slice(18,24) == PackedInt32Array([0,2,ax,38,ax+100,68]),"active strike world rectangle") and ok
 	geom.step(0,64)
 	ok = check(geom.collision_boxes() == boxes,"hitstop freezes displayed volumes") and ok
 	geom.reset()
@@ -49,8 +49,27 @@ func _initialize() -> void:
 	for i in range(3): geom.step(0,0)
 	boxes = geom.collision_boxes()
 	var bx: int = geom.snapshot()[7]
-	ok = check(boxes.size() == 42 and boxes.slice(36,42) == PackedInt32Array([1,1,bx-100,38,bx,68]),"mirrored P2 active rectangle") and ok
+	ok = check(boxes.size() == 42 and boxes.slice(36,42) == PackedInt32Array([1,2,bx-100,38,bx,68]),"mirrored P2 active rectangle") and ok
 	if ok: print("COLLISION_GEOMETRY_SMOKE=PASS")
+	# Long straight misses on first active tick, hits on second after P2 walks in.
+	var late: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(late.configure_loadouts(PackedInt32Array([1,2,4,6,8,0,2,4,6,8])),"late strike loadout") and ok
+	for i in range(6): late.step(0,1)
+	late.step(4,0)
+	for i in range(4): late.step(0,0)
+	boxes = late.collision_boxes()
+	ok = check(late.strike_window() == PackedInt32Array([5,7,0,0,0,0]) and late.snapshot()[9] == 1000 and boxes[19] == 1,"first active tick whiffs but still live") and ok
+	late.step(0,1)
+	boxes = late.collision_boxes()
+	ok = check(late.strike_window()[2] == 6 and late.snapshot()[9] == 925 and boxes[19] == 2,"second active tick hits and consumes") and ok
+	for i in range(3): late.step(0,0)
+	late.step(0,0)
+	ok = check(late.frame_data()[1] == 2 and late.strike_window()[2] == 6 and late.snapshot()[9] == 925 and late.input_buffer_status()[0] == 0,"third active tick spent no duplicate hit") and ok
+	late.step(0,0)
+	ok = check(late.frame_data()[1] == 3 and late.collision_boxes().size() == 36,"recovery removes strike volume") and ok
+	late.step(32,0)
+	ok = check(late.active_move_id(0) == 2 and late.strike_window()[2] == 0,"late-hit cancel uses contact age") and ok
+	if ok: print("MULTI_ACTIVE_SMOKE=PASS")
 	# Verify extended input, defense, frame data and hit-confirmed combo.
 	c.reset()
 	for i in range(12): c.step(2,1)
