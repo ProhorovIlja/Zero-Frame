@@ -35,6 +35,7 @@ Use the Godot executable path if it is not on PATH. Windows compilation and phys
 |---|---|---|---|
 | Move | A/D | Left/Right | D-pad/left stick |
 | Jump | W | Up | A / south |
+| Forward/back/air dash | Double tap A or D | Double tap Left or Right | Double tap horizontal direction |
 | Light | F | K | X / west |
 | Heavy overhead | E | J | Y / north |
 | Guard | G | L | RB / right shoulder |
@@ -156,7 +157,7 @@ implementation does not include GGRS code.
 ## Confirmed checksums, pacing and timeout (control protocol v2)
 
 The control datagram is now 64 bytes, incompatible with v1. The input datagram
-format is unchanged. Current rules revision is 5. Clients must run the same build.
+format is unchanged. Current rules revision is 6. Clients must run the same build.
 Every 8 confirmed simulation frames, the endpoint records a diagnostic checksum
 of the state at that boundary, never the predicted state. A stop-and-wait
 exchange repeats each checkpoint until the other client reports verification;
@@ -221,7 +222,7 @@ and current attack phase, stun, result and latest received combo; no measured
 frame advantage or per-limb hitboxes are implemented yet. Debug range overlays represent the
 existing center-distance tests, not animated geometry.
 
-Replay format `ZFRP` v1, combat revision 4: a fixed little-endian 28-byte header
+Replay format `ZFRP` v1, combat revision 5: a fixed little-endian 28-byte header
 and two input bytes per frame, capped at 11,908 bytes. Length, magic/version,
 input masks, no frames after round end, trace and final diagnostic checksums are
 validated before replacing live state. The file contains no executable scripts,
@@ -280,8 +281,8 @@ damage received during the latest hit sequence, retained until the next hit
 sequence or reset. No meter, chip, grounded attacks, air combos, character move lists or final balance are implemented by this stage.
 
 Input bits 5 and 6 now represent heavy and crouch. Bit 7 is reserved and invalid
-for wire/replay/training. Canonical state serialization is v4; replay combat
-revision is 4 and transport rules revision is 5. Previous combat replays and
+for wire/replay/training. Canonical state serialization is v5; replay combat
+revision is 5 and transport rules revision is 6. Previous combat replays and
 previous build handshakes are rejected rather than silently misinterpreted.
 The replay file header/layout and UDP packet layout remain unchanged.
 
@@ -349,10 +350,51 @@ not a motion-input parser, option-select system or finalized accessibility
 policy.
 
 Freeze, buffered move, remaining lifetime and cancel eligibility are in
-canonical state v4. The native bridge exposes input_buffer_status() with
+canonical state v5. The native bridge exposes input_buffer_status() with
 [stop, P1 move, P1 lifetime, P2 move, P2 lifetime]; the debug HUD shows
 impact stop and, when H diagnostics are enabled, queued strikes.
 
 Reference: [Fighting Game Glossary: Hitstop](https://glossary.infil.net/?t=Hitstop).
 Reviewed the public [Ikemen GO project](https://github.com/ikemen-engine/Ikemen-GO/)
 as an engine reference; no code or assets were imported.
+
+
+## Planar mobility
+
+Movement stays on the side-view plane. A double tap of the same absolute
+horizontal direction, separated by raw neutral input, within nine subsequent
+non-frozen ticks starts a dash. Opposite direction, both directions, guard,
+crouch, a started action, jumping or stun interrupt the pending tap. Holding a
+direction does not repeat the command. Dash detection is only on actionable
+ticks, with attacks and jumps taking priority. Hitstop pauses movement and tap
+lifetime but continues tracking raw input edges; taps during freeze do not start
+dashes. Direction is locked in world space at dash start, not changed by a
+subsequent facing reversal.
+
+Ground forward dash: 7 ticks at 14 units/tick. Backdash: 8 at 12.
+Walk remains 8 units/tick. Dashes start moving on their activation tick and
+are committed, vulnerable and cannot guard or strike until complete (including
+the final dash tick). The existing strike buffer can queue a late attack.
+All movement uses the same arena clamp and low-altitude pushbox resolution.
+The prototype dash does not grant invulnerability or attack-cancel privileges.
+
+Air movement accelerates toward ±8 at 2 units/tick, with 1 unit/tick neutral
+drag when actionable. Directional takeoff inherits walking velocity. Aerial
+attack retains horizontal drift, while a landed hit interrupts motion.
+One air dash per airtime: 6 ticks at 16 units/tick, gravity continues; landing
+interrupts the dash, resets horizontal velocity and restores availability.
+Being hit does not restore an airborne dash. After a dash the next actionable
+air tick returns to the ordinary steering speed range. No free flight, sidestep,
+wavedash or additional jump mechanic is implemented. No new input bits.
+
+Motion's velocity, dash kind/direction/ticks, tap history and air-dash
+availability are serialized with combat state. The native bridge
+movement_data() returns seven integers per fighter: commanded horizontal
+velocity, dash type (0 none, 1 forward, 2 back, 3 air), remaining ticks,
+dash direction, tap direction, tap lifetime and air dash spent flag. The HUD
+shows active dash state and H displays movement diagnostics. Values and input
+timings are experimental, not final balance or accessibility policy.
+
+Research references: [Fighting Game Glossary: Dash](https://glossary.infil.net/?t=Dash),
+[Ikemen GO character features](https://github.com/ikemen-engine/ikemen-go/wiki/Character-features).
+No external code or game assets were copied.
