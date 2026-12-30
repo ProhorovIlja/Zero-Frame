@@ -59,7 +59,7 @@ impl CombatBridge {
         if !matches!(self.mode,Mode::Direct(_)) { self.mode = Mode::new(enabled,self.mode.state().movesets(),self.mode.state().styles()); }
     }
 
-    // Pair of five stable strike IDs, ordered by command slot.
+    // Pair of seven stable strike IDs, ordered by command slot.
     #[func]
     fn loadouts(&self)->PackedInt32Array {
         let ids=moveset::encode_pair(self.mode.state().movesets()).map(i32::from);
@@ -91,6 +91,16 @@ impl CombatBridge {
     #[func]
     fn strike_name(&self,id:i64)->GString {
         u8::try_from(id).ok().and_then(moveset::definition).map_or_else(GString::new,|d|GString::from(d.name))
+    }
+    // Catalog preview: slot, first/last active age, total, base damage,
+    // nominal reach, hitstun, blockstun, contact level.
+    #[func]
+    fn strike_info(&self,id:i64)->PackedInt32Array {
+        let Some(entry)=u8::try_from(id).ok().and_then(moveset::definition) else{return PackedInt32Array::new();};
+        let d=entry.data;
+        PackedInt32Array::from([moveset::slot_index(entry.slot).unwrap() as i32,i32::from(d.active),
+            i32::from(d.active_last()),i32::from(d.total),i32::from(d.damage),d.range as i32,
+            i32::from(d.hitstun),i32::from(d.blockstun),d.level as i32].as_slice())
     }
     #[func]
     fn next_strike_id(&self,id:i64)->i32 {
