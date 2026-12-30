@@ -128,6 +128,15 @@ impl CombatBridge {
         PackedInt32Array::from(data.as_slice())
     }
 
+    // Shared impact freeze and each fighter's pending strike and lifetime.
+    #[func]
+    fn input_buffer_status(&self) -> PackedInt32Array {
+        let state=self.mode.state();
+        let [a,b]=state.fighters;
+        PackedInt32Array::from([i32::from(state.hitstop),a.buffered as i32,i32::from(a.buffer_left),
+            b.buffered as i32,i32::from(b.buffer_left)].as_slice())
+    }
+
     // Pending throw attacker (zero-based) and remaining break ticks.
     #[func]
     fn throw_status(&self) -> PackedInt32Array {
