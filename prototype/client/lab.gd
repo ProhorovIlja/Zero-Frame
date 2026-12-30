@@ -9,10 +9,12 @@ var simulation_error := false
 var notice := ""
 var show_ranges := false
 const ReplayStore = preload("res://replay_store.gd")
-const PHASES := ["idle","startup","active","recovery"]
+const PHASES := ["idle","startup","active","recovery","hitstun","blockstun","parried"]
+const MOVES := ["—","light","overhead","low","parry"]
+const RESULTS := ["—","hit","blocked","parried","parry success"]
 const COL := [Color("#61d9cb"), Color("#f19276")]
-const KEYMAP := [[KEY_A, KEY_D, KEY_F, KEY_W, KEY_G], [KEY_LEFT, KEY_RIGHT, KEY_K, KEY_UP, KEY_L]]
-const BUTTONS := [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_X, JOY_BUTTON_A, JOY_BUTTON_RIGHT_SHOULDER]
+const KEYMAP := [[KEY_A, KEY_D, KEY_F, KEY_W, KEY_G, KEY_E, KEY_S], [KEY_LEFT, KEY_RIGHT, KEY_K, KEY_UP, KEY_L, KEY_J, KEY_DOWN]]
+const BUTTONS := [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_X, JOY_BUTTON_A, JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_Y, JOY_BUTTON_B]
 
 func _ready() -> void:
 	if not ClassDB.class_exists("CombatBridge"):
@@ -38,7 +40,7 @@ func _ready() -> void:
 func input_bits(player: int) -> int:
 	var bits := 0
 	var devices := Input.get_connected_joypads()
-	for i in range(5):
+	for i in range(7):
 		if Input.is_physical_key_pressed(KEYMAP[player][i]):
 			bits |= 1 << i
 		if player < devices.size() and Input.is_joy_button_pressed(devices[player], BUTTONS[i]):
@@ -47,6 +49,7 @@ func input_bits(player: int) -> int:
 		var axis := Input.get_joy_axis(devices[player], JOY_AXIS_LEFT_X)
 		if axis < -0.25: bits |= 1
 		if axis > 0.25: bits |= 2
+		if Input.get_joy_axis(devices[player], JOY_AXIS_LEFT_Y) > 0.25 or Input.is_joy_button_pressed(devices[player], JOY_BUTTON_DPAD_DOWN): bits |= 64
 	return bits
 
 func _physics_process(_dt: float) -> void:
@@ -136,18 +139,25 @@ func _draw() -> void:
 		var barx := 64 if i == 0 else 746
 		draw_rect(Rect2(barx,68,470,18), Color("#354556"))
 		draw_rect(Rect2(barx,68,470*hp/1000.0,18), COL[i])
-		draw_string(font,Vector2(barx,110),"P%d  HP %d | %s %d | input %02d" % [i+1,hp,PHASES[frames[i*2+1]],snapshot[base+3],frames[i*2]],0,-1,18,COL[i])
-		draw_rect(Rect2(pos-Vector2(14,80),Vector2(28,80)),COL[i])
-		draw_circle(pos-Vector2(0,94),14,COL[i])
+		var fb := 4+i*8
+		draw_string(font,Vector2(barx,110),"P%d HP %d | %s %d | %s" % [i+1,hp,PHASES[frames[i*2+1]],snapshot[base+3],MOVES[frames[fb]]],0,-1,18,COL[i])
+		draw_string(font,Vector2(barx,131),"Stun %d | last %s | received combo %d/%d | input %03d" % [frames[fb+1],RESULTS[frames[fb+2]],frames[fb+3],frames[fb+4],frames[i*2]],0,-1,14,COL[i])
+		var crouched := (frames[i*2] & 64) != 0 and snapshot[base+1] == 0
+		var body_height := 54.0 if crouched else 80.0
+		draw_rect(Rect2(pos-Vector2(14,body_height),Vector2(28,body_height)),COL[i])
+		draw_circle(pos-Vector2(0,body_height+14),14,COL[i])
 		draw_line(pos-Vector2(0,62),pos+Vector2(snapshot[base+4]*24,-48),Color.WHITE,4)
 		if show_ranges:
 			# The real prototype uses center distance, not per-limb hitboxes.
 			draw_rect(Rect2(pos-Vector2(13.2,8),Vector2(26.4,16)),COL[i],false,1)
-			if snapshot[base+3] == 4:
-				draw_rect(Rect2(pos-Vector2(66,40.8),Vector2(132,81.6)),Color(1,0.8,0.25,0.55),false,2)
+			if frames[i*2+1] == 2 and frames[fb+5] > 0:
+				var reach := frames[fb+5]*0.55
+				draw_rect(Rect2(pos-Vector2(reach,40.8),Vector2(reach*2.0,81.6)),Color(1,0.8,0.25,0.55),false,2)
+			elif frames[fb] == 4 and frames[i*2+1] == 2:
+				draw_arc(pos-Vector2(0,45),35,0,TAU,32,Color("#61d9cb"),2)
 	draw_string(font,Vector2(610,110),str(ceili(snapshot[1]/60.0)),0,-1,34,Color.WHITE)
-	var controls := "P1 A/D W F G     P2 arrows K L     Pads: d-pad/stick, A jump, X attack, RB guard     R reset"
-	if direct_link: controls = "Local fighter: A/D W F G or first gamepad  •  Exit both clients to restart"
+	var controls := "P1 A/D W F/E G S  |  P2 arrows K/J L  |  Light / Heavy / Guard / Crouch  •  Guard+Light parry"
+	if direct_link: controls = "Local fighter: A/D W F/E G S or first pad  •  Guard+Light parry  •  Exit both clients to restart"
 	draw_string(font,Vector2(64,681),controls,0,-1,17,Color("#aabdc8"))
 	var stats: PackedInt64Array = core.rollback_stats()
 	var mode_text := "LOCAL • T: simulated latency (resets)"
