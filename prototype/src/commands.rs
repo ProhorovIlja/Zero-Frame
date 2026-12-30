@@ -1,4 +1,4 @@
-//! Strict, bounded, facing-relative motion recognition from raw 7-bit input.
+//! Strict, bounded, facing-relative motion recognition from raw directional/normal attack input.
 //! No input macros, event timing, dynamic allocation or host dependence.
 use crate::{ATTACK,HEAVY,CROUCH,GUARD,JUMP,LEFT,RIGHT,combat::Move};
 
