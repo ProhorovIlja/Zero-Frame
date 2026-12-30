@@ -9,9 +9,9 @@ var simulation_error := false
 var notice := ""
 var show_ranges := false
 const ReplayStore = preload("res://replay_store.gd")
-const PHASES := ["idle","startup","active","recovery","hitstun","blockstun","parried","grabbed","knockdown","wakeup","throw recovery","throw break"]
+const PHASES := ["idle","startup","active","recovery","hitstun","blockstun","parried","grabbed","knockdown","wakeup","throw recovery","throw break","escape startup","escape recovery","escape recoil"]
 const MOVES := ["—","light","overhead","low","parry","throw","dodge","sweep","ground strike"]
-const RESULTS := ["—","hit","blocked","parried","parry success","grab pending","throw hit","throw broken","dodged","dodge success","ground hit"]
+const RESULTS := ["—","hit","blocked","parried","parry success","grab pending","throw hit","throw broken","dodged","dodge success","ground hit","escape start","escape success","escape blocked","escape whiff","escape interrupted","escape recoil"]
 const DASHES := ["—","forward dash","backdash","air dash"]
 const COL := [Color("#61d9cb"), Color("#f19276")]
 const KEYMAP := [[KEY_A, KEY_D, KEY_F, KEY_W, KEY_G, KEY_E, KEY_S], [KEY_LEFT, KEY_RIGHT, KEY_K, KEY_UP, KEY_L, KEY_J, KEY_DOWN]]
@@ -136,6 +136,7 @@ func _draw() -> void:
 	var buffer: PackedInt32Array = core.input_buffer_status()
 	var motion: PackedInt32Array = core.movement_data()
 	var ground: PackedInt32Array = core.ground_status()
+	var escape: PackedInt32Array = core.escape_status()
 	for i in range(2):
 		var base := 2 + i * 5
 		var hp := snapshot[base+2]
@@ -143,6 +144,9 @@ func _draw() -> void:
 		var barx := 64 if i == 0 else 746
 		draw_rect(Rect2(barx,68,470,18), Color("#354556"))
 		draw_rect(Rect2(barx,68,470*hp/1000.0,18), COL[i])
+		var eb := i*3
+		var charge := "spent" if escape[eb] == 0 else ("queued" if escape[eb+2] != 0 else ("ready — Guard+Jump" if escape[eb+1] != 0 else "charged"))
+		draw_string(font,Vector2(barx+240,61),"Escape: %s" % charge,0,-1,15,COL[i])
 		var fb := 4+i*8
 		draw_string(font,Vector2(barx,110),"P%d HP %d | %s %d | %s" % [i+1,hp,PHASES[frames[i*2+1]],snapshot[base+3],MOVES[frames[fb]]],0,-1,18,COL[i])
 		draw_string(font,Vector2(barx,131),"Stun %d | last %s | received combo %d/%d | input %03d" % [frames[fb+1],RESULTS[frames[fb+2]],frames[fb+3],frames[fb+4],frames[i*2]],0,-1,14,COL[i])
@@ -171,6 +175,8 @@ func _draw() -> void:
 			draw_line(pos-Vector2(0,body_height*0.75),pos+Vector2(snapshot[base+4]*24,-body_height*0.6),Color.WHITE,4)
 			if frames[fb] == 6 and frames[i*2+1] == 2:
 				draw_arc(pos-Vector2(0,45),38,0,TAU,32,COL[i],2)
+			if frames[i*2+1] == 12:
+				draw_arc(pos-Vector2(0,45),45,0,TAU,32,COL[i],3)
 		if show_ranges:
 			# The real prototype uses center distance, not per-limb hitboxes.
 			draw_rect(Rect2(pos-Vector2(13.2,8),Vector2(26.4,16)),COL[i],false,1)
