@@ -21,7 +21,7 @@ pub fn shortcut(bits:u8,previous:u8,grounded:bool,facing:i8)->Option<Move>{
     if !grounded || bits&SPECIAL==0 || previous&SPECIAL!=0 ||
         bits&(ATTACK|HEAVY|GUARD|JUMP|CROUCH)!=0 || bits&(LEFT|RIGHT)==LEFT|RIGHT {return None;}
     let back=if facing==1 {LEFT}else{RIGHT};
-    Some(if bits&back!=0 {Move::ReturnKick}else{Move::ArcDrive})
+    Some(if bits&back!=0 {Move::BackSpecial}else{Move::ForwardSpecial})
 }
 pub fn decode_pair(bytes:&[u8])->Option<[Style;2]>{
     if bytes.len()!=2 {return None;}
@@ -43,9 +43,9 @@ mod tests {
     #[test]
     fn shortcut_mirror_fresh_edge_and_conflicts() {
         for (facing,forward,back) in [(1,RIGHT,LEFT),(-1,LEFT,RIGHT)] {
-            assert_eq!(shortcut(SPECIAL,0,true,facing),Some(Move::ArcDrive));
-            assert_eq!(shortcut(SPECIAL|forward,0,true,facing),Some(Move::ArcDrive));
-            assert_eq!(shortcut(SPECIAL|back,0,true,facing),Some(Move::ReturnKick));
+            assert_eq!(shortcut(SPECIAL,0,true,facing),Some(Move::ForwardSpecial));
+            assert_eq!(shortcut(SPECIAL|forward,0,true,facing),Some(Move::ForwardSpecial));
+            assert_eq!(shortcut(SPECIAL|back,0,true,facing),Some(Move::BackSpecial));
             assert_eq!(shortcut(SPECIAL|back,SPECIAL,true,facing),None);
             assert_eq!(shortcut(SPECIAL,0,false,facing),None);
             for b in [ATTACK,HEAVY,GUARD,JUMP,CROUCH,LEFT|RIGHT] {
@@ -58,7 +58,7 @@ mod tests {
     }
     #[test]
     fn actual_damage_depends_on_execution_not_style() {
-        for (dir,btn,move_id,full,reduced) in [(RIGHT,HEAVY,Move::ArcDrive,105,84),(LEFT,ATTACK,Move::ReturnKick,90,72)] {
+        for (dir,btn,move_id,full,reduced) in [(RIGHT,HEAVY,Move::ForwardSpecial,105,84),(LEFT,ATTACK,Move::BackSpecial,90,72)] {
             let mut short=modern();short.step([dir|SPECIAL,0]);
             assert_eq!(short.fighters[0].action,move_id);assert!(short.fighters[0].action_shortcut);
             finish_hit(&mut short);assert_eq!(short.fighters[1].health,1000-reduced);
@@ -83,7 +83,7 @@ mod tests {
     fn buffered_shortcut_keeps_penalty_through_confirm_and_scaling() {
         let mut s=modern();s.step([ATTACK,0]);for _ in 1..4{s.step([0,0]);}
         assert_eq!(s.fighters[1].health,920);
-        s.step([SPECIAL,0]);assert_eq!(s.fighters[0].buffered,Move::ArcDrive);assert!(s.fighters[0].buffer_shortcut);
+        s.step([SPECIAL,0]);assert_eq!(s.fighters[0].buffered,Move::ForwardSpecial);assert!(s.fighters[0].buffer_shortcut);
         while s.hitstop>0{s.step([0,0]);}
         s.step([0,0]);assert!(s.fighters[0].action_shortcut);assert!(!s.fighters[0].buffer_shortcut);
         finish_hit(&mut s);assert_eq!(s.fighters[1].combo_hits,2);
@@ -122,8 +122,8 @@ mod tests {
         let mut changed=decoded.state_at(13).unwrap();assert!(changed.fighters[0].action_shortcut);
         changed.fighters[0].action_shortcut=false;assert_ne!(changed.checksum(),decoded.state_at(13).unwrap().checksum());
         assert_eq!(Replay::with_movesets(inputs,pair),Err(crate::replay::Error::Input));
-        let mut invalid=replay.encode();invalid[38]=2;assert_eq!(Replay::decode(&invalid),Err(crate::replay::Error::Style));
-        invalid[38]=0;assert_eq!(Replay::decode(&invalid),Err(crate::replay::Error::Input));
+        let mut invalid=replay.encode();invalid[28+crate::moveset::SLOT_COUNT*2]=2;assert_eq!(Replay::decode(&invalid),Err(crate::replay::Error::Style));
+        invalid[28+crate::moveset::SLOT_COUNT*2]=0;assert_eq!(Replay::decode(&invalid),Err(crate::replay::Error::Input));
     }
     #[test]
     fn delayed_modern_p2_inputs_converge_with_mirrored_shortcut() {
