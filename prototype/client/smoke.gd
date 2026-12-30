@@ -42,8 +42,12 @@ func _initialize() -> void:
 	for i in range(12): c.step(2,1)
 	c.step(4,0)
 	for i in range(3): c.step(0,0)
+	ok = check(c.input_buffer_status()[0] == 3, "light impact stop") and ok
 	c.step(32,0)
-	for i in range(6): c.step(0,0)
+	ok = check(c.input_buffer_status() == PackedInt32Array([2,2,5,0,0]),"buffer during stop") and ok
+	for i in range(2): c.step(0,0)
+	ok = check(c.input_buffer_status()[0] == 0 and c.snapshot()[5] == 4 and c.frame_data()[13] == 10,"freeze age and stun") and ok
+	for i in range(7): c.step(0,0)
 	var fd: PackedInt32Array = c.frame_data()
 	ok = check(c.snapshot()[9] == 801 and fd[15] == 2 and fd[16] == 199, "hit-confirm cancel combo") and ok
 	c.reset()
@@ -55,6 +59,14 @@ func _initialize() -> void:
 	ok = check(c.snapshot()[9] == 1000 and c.frame_data()[1] == 6 and c.frame_data()[14] == 4, "parry result") and ok
 	ok = check(not c.step(128,0), "reserved input bit rejected") and ok
 	if ok: print("EXTENDED_COMBAT_SMOKE=PASS")
+	c.reset()
+	c.step(4,0)
+	for i in range(9): c.step(0,0)
+	c.step(32,0)
+	ok = check(c.input_buffer_status()[1] == 2,"recovery buffer") and ok
+	for i in range(2): c.step(32,0)
+	ok = check(c.frame_data()[4] == 2 and c.snapshot()[5] == 1 and c.input_buffer_status()[1] == 0,"recovery buffer consumed") and ok
+	if ok: print("HITSTOP_BUFFER_SMOKE=PASS")
 	# Pending hold, last-frame break, knockdown and strike dodge.
 	c.reset()
 	for i in range(12): c.step(2,1)
@@ -86,7 +98,12 @@ func _initialize() -> void:
 	for i in range(600):
 		var a := 48 if i % 41 == 0 else (68 if i % 19 == 0 else 2)
 		var b := 24 if i % 29 == 0 else (20 if i % 37 == 0 else (80 if i % 7 == 0 else 1))
+		if i < 50:
+			a = 2 if i < 12 else (4 if i == 12 else (32 if i == 16 else 0))
+			b = 1 if i < 12 else 0
 		ok = check(local.step(a,b) and c.step(a,b), "latency step") and ok
+		if i == 25:
+			ok = check(local.snapshot()[9] == 801,"latency reference exercises hitstop combo") and ok
 	ok = check(c.flush_latency_lab(), "latency drain") and ok
 	var stats: PackedInt64Array = c.rollback_stats()
 	ok = check(c.checksum() == local.checksum() and stats[1] == 600 and stats[2] == 600 and stats[3] > 0 and stats[5] == 0, "rollback convergence") and ok
