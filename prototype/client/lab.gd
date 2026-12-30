@@ -6,6 +6,10 @@ var paused := false
 var latency_lab := false
 var direct_link := false
 var simulation_error := false
+var notice := ""
+var show_ranges := false
+const ReplayStore = preload("res://replay_store.gd")
+const PHASES := ["idle","startup","active","recovery"]
 const COL := [Color("#61d9cb"), Color("#f19276")]
 const KEYMAP := [[KEY_A, KEY_D, KEY_F, KEY_W, KEY_G], [KEY_LEFT, KEY_RIGHT, KEY_K, KEY_UP, KEY_L]]
 const BUTTONS := [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_X, JOY_BUTTON_A, JOY_BUTTON_RIGHT_SHOULDER]
@@ -47,6 +51,9 @@ func input_bits(player: int) -> int:
 
 func _physics_process(_dt: float) -> void:
 	if core == null or paused: return
+	advance_frame()
+
+func advance_frame() -> void:
 	var local := input_bits(0)
 	if not core.step(local, local if direct_link else input_bits(1)):
 		simulation_error = true
@@ -58,11 +65,13 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if core == null or direct_link or not event.is_pressed() or event.is_echo(): return
 	if event.physical_keycode == KEY_R:
 		core.reset()
+		notice = "Match reset"
 		simulation_error = false
 		paused = false
 		snapshot = core.snapshot()
 		queue_redraw()
 	elif event.physical_keycode == KEY_T:
+		notice = ""
 		latency_lab = not latency_lab
 		core.set_latency_lab(latency_lab)
 		simulation_error = false
@@ -71,6 +80,43 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		queue_redraw()
 	elif event.physical_keycode == KEY_ESCAPE:
 		paused = not paused
+		queue_redraw()
+	elif not latency_lab:
+		var info: PackedInt64Array = core.training_stats()
+		match event.physical_keycode:
+			KEY_F2:
+				notice = "Dummy record toggled" if core.toggle_dummy_record() else "Dummy unavailable during replay"
+			KEY_F3:
+				notice = "Dummy loop toggled" if core.toggle_dummy_loop() else "Record a dummy clip first (F2 twice)"
+			KEY_F5:
+				notice = "Saved local replay slot" if ReplayStore.save(core.replay_bytes()) else "No valid recording or save failed"
+			KEY_F6:
+				if core.replay_current():
+					paused = false
+					notice = "Playing recorded match"
+				else: notice = "No replay available"
+			KEY_F7, KEY_F8:
+				var player := 0 if event.physical_keycode == KEY_F7 else 1
+				if core.takeover_replay(player):
+					paused = false
+					notice = "Controlling P%d; other fighter follows recording" % [player+1]
+				else: notice = "Seek to a frame in replay before takeover"
+			KEY_F9:
+				if core.load_replay(ReplayStore.load_bytes()):
+					paused = true
+					notice = "Loaded replay • Escape to play"
+				else: notice = "Missing or invalid replay file"
+			KEY_COMMA, KEY_PERIOD:
+				var delta := -60 if event.physical_keycode == KEY_COMMA else 60
+				if core.seek_replay(clampi(info[1]+delta,0,info[2])):
+					paused = true
+					notice = "Replay seek"
+				else: notice = "Seek available during ordinary playback"
+			KEY_N:
+				if paused and not simulation_error: advance_frame()
+			KEY_H:
+				show_ranges = not show_ranges
+		snapshot = core.snapshot()
 		queue_redraw()
 
 func _draw() -> void:
@@ -82,6 +128,7 @@ func _draw() -> void:
 	draw_line(Vector2(70,560), Vector2(1210,560), Color("#89aab6"), 2)
 	draw_string(font, Vector2(64,42), "ZERO FRAME / COMBAT LAB", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color("#c6d9e3"))
 	if snapshot.size() != 12: return
+	var frames: PackedInt32Array = core.frame_data()
 	for i in range(2):
 		var base := 2 + i * 5
 		var hp := snapshot[base+2]
@@ -89,16 +136,19 @@ func _draw() -> void:
 		var barx := 64 if i == 0 else 746
 		draw_rect(Rect2(barx,68,470,18), Color("#354556"))
 		draw_rect(Rect2(barx,68,470*hp/1000.0,18), COL[i])
-		draw_string(font,Vector2(barx,110),"P%d   HP %d  |  attack frame %d" % [i+1,hp,snapshot[base+3]],0,-1,18,COL[i])
+		draw_string(font,Vector2(barx,110),"P%d  HP %d | %s %d | input %02d" % [i+1,hp,PHASES[frames[i*2+1]],snapshot[base+3],frames[i*2]],0,-1,18,COL[i])
 		draw_rect(Rect2(pos-Vector2(14,80),Vector2(28,80)),COL[i])
 		draw_circle(pos-Vector2(0,94),14,COL[i])
 		draw_line(pos-Vector2(0,62),pos+Vector2(snapshot[base+4]*24,-48),Color.WHITE,4)
-		if snapshot[base+3] == 4:
-			draw_rect(Rect2(pos.x+(0 if snapshot[base+4]>0 else -66),pos.y-68,66,34),Color(1,0.8,0.25,0.45))
+		if show_ranges:
+			# The real prototype uses center distance, not per-limb hitboxes.
+			draw_rect(Rect2(pos-Vector2(13.2,8),Vector2(26.4,16)),COL[i],false,1)
+			if snapshot[base+3] == 4:
+				draw_rect(Rect2(pos-Vector2(66,40.8),Vector2(132,81.6)),Color(1,0.8,0.25,0.55),false,2)
 	draw_string(font,Vector2(610,110),str(ceili(snapshot[1]/60.0)),0,-1,34,Color.WHITE)
 	var controls := "P1 A/D W F G     P2 arrows K L     Pads: d-pad/stick, A jump, X attack, RB guard     R reset"
 	if direct_link: controls = "Local fighter: A/D W F G or first gamepad  •  Exit both clients to restart"
-	draw_string(font,Vector2(64,687),controls,0,-1,17,Color("#aabdc8"))
+	draw_string(font,Vector2(64,681),controls,0,-1,17,Color("#aabdc8"))
 	var stats: PackedInt64Array = core.rollback_stats()
 	var mode_text := "LOCAL • T: simulated latency (resets)"
 	if latency_lab:
@@ -106,6 +156,15 @@ func _draw() -> void:
 	if direct_link:
 		var net: PackedInt64Array = core.net_stats()
 		mode_text = "LOOPBACK P%d • %s | frame %d/%d | checked %d | rollback %d | unacked %d" % [net[1]+1,"READY" if net[0] else "WAITING",stats[1],net[7],net[5],stats[3],net[3]]
+	if not direct_link and not latency_lab:
+		var info: PackedInt64Array = core.training_stats()
+		var replay_status := "recorded %d frames" % info[4]
+		if info[0] != 0:
+			replay_status = "%s %d/%d" % ["REPLAY" if info[0] == 1 else "TAKEOVER P%d" % (info[3]+1),info[1],info[2]]
+		var dummy: String = ["idle","record","loop"][info[5]]
+		mode_text = "%s | dummy %s %d/%d | T: latency" % [replay_status,dummy,info[7],info[6]]
+		draw_string(font,Vector2(64,704),"F2 record dummy  F3 loop  F5 save  F6 replay  F7/F8 take over  F9 load  ,/. seek  N step  H ranges",0,-1,15,Color("#aabdc8"))
+		draw_string(font,Vector2(64,174),notice,0,-1,16,Color("#c6d9e3"))
 	draw_string(font,Vector2(64,150),mode_text,0,-1,17,Color("#aabdc8"))
 	if paused or snapshot[1] == 0 or snapshot[4] == 0 or snapshot[9] == 0:
 		var message := "ROUND OVER — R to reset"
