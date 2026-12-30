@@ -11,7 +11,7 @@ const MAX_CHECK_BACKLOG: u64 = 64;
 pub const MAX_LEAD: u64 = 8;
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 // Bump on incompatible combat rules, serialization or session protocol changes.
-const RULES_REVISION: u16 = 3;
+const RULES_REVISION: u16 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error { Configuration, Format, Context, Rules, AckAhead, Future, Conflict, Simulation, Desync, Checkpoint, Timeout }
@@ -282,7 +282,7 @@ impl LoopbackLink {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ATTACK,GUARD,LEFT,RIGHT,HEAVY,CROUCH};
+    use crate::{ATTACK,GUARD,LEFT,RIGHT,HEAVY,CROUCH,JUMP};
     fn pair()->(Endpoint,Endpoint) {
         (Endpoint::new(State::default(),123,0).unwrap(),Endpoint::new(State::default(),123,1).unwrap())
     }
@@ -436,7 +436,7 @@ mod tests {
         assert!(link.check_timeout(start).is_err());
     }
     fn input(player:u8,f:u64)->u8 {
-        if player==0 { if f%41==0 { HEAVY } else if f%19==0 { ATTACK|CROUCH } else { RIGHT } }
-        else { if f%37==0 { GUARD|ATTACK } else if f%7==0 { GUARD|CROUCH } else { LEFT } }
+        if player==0 { if f%41==0 { GUARD|HEAVY } else if f%19==0 { ATTACK|CROUCH } else { RIGHT } }
+        else { if f%29==0 { GUARD|JUMP } else if f%37==0 { GUARD|ATTACK } else if f%7==0 { GUARD|CROUCH } else { LEFT } }
     }
 }
