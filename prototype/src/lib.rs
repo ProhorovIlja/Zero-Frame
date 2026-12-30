@@ -9,6 +9,7 @@ pub mod profiles;
 pub mod effects;
 pub mod appearance;
 pub mod matchplay;
+pub mod practice;
 use appearance::Appearance;
 use profiles::Profile;
 use moveset::Moveset;
