@@ -165,7 +165,7 @@ implementation does not include GGRS code.
 ## Confirmed checksums, pacing and timeout (control protocol v2)
 
 The control datagram is now 64 bytes, incompatible with v1. The input datagram
-format is unchanged. Current rules revision is 11. Clients must run the same build.
+format is unchanged. Current rules revision is 12. Clients must run the same build.
 Every 8 confirmed simulation frames, the endpoint records a diagnostic checksum
 of the state at that boundary, never the predicted state. A stop-and-wait
 exchange repeats each checkpoint until the other client reports verification;
@@ -232,7 +232,7 @@ and current attack phase, stun, result and latest received combo; no measured
 frame advantage or animation-driven per-limb hitboxes are implemented yet. H shows
 the actual current integer strike and hurt volumes. Special eligibility rules still apply.
 
-Replay format `ZFRP` v2, combat revision 10: a fixed little-endian 38-byte header
+Replay format `ZFRP` v2, combat revision 11: a fixed little-endian 38-byte header
 (including ten strike IDs) and two input bytes per frame, capped at 11,918 bytes. Length, magic/version,
 input masks, no frames after round end, trace and final diagnostic checksums are
 validated before replacing live state. The file contains no executable scripts,
@@ -276,9 +276,9 @@ allows changing guard stance. Stun duration counts subsequent locked ticks.
 Guard + a **fresh** light input while grounded and not crouching starts parry.
 Its ages 1–4 can parry a strike, then ages 5–18 are vulnerable recovery.
 Success stops the attacker for 16 frames and clears the defender's parry action.
-The attacker cannot guard-cancel an active attack. Light can cancel to heavy
-or low on fresh input immediately after the actual contact age
-through contact age + 2 (three possible next unfrozen ticks), or via a strike buffered during the confirmed hitstop, never on block/whiff. Heavy/low cannot cancel. Consecutive
+The attacker cannot guard-cancel an active attack. Light can cancel to heavy, low
+or either provisional motion strike on fresh input immediately after the actual contact age
+through contact age + 2 (three possible next unfrozen ticks), or via a strike buffered during the confirmed hitstop, never on block/whiff. Heavy, low and motion strikes cannot themselves cancel. Consecutive
 hits scale damage by 15 percentage points per prior hit with a 35% floor and
 reduce hitstun by two ticks per prior hit with a four-tick floor. This is a
 limited chain prototype, not proof against all infinite sequences.
@@ -291,8 +291,8 @@ damage received during the latest hit sequence, retained until the next hit
 sequence or reset. No general offensive meter, chip, air combos, character progression or final balance are implemented by this stage.
 
 Input bits 5 and 6 now represent heavy and crouch. Bit 7 is reserved and invalid
-for wire/replay/training. Canonical state serialization is v10; replay combat
-revision is 10 and transport rules revision is 11. Previous combat replays and
+for wire/replay/training. Canonical state serialization is v11; replay combat
+revision is 11 and transport rules revision is 12. Previous combat replays and
 previous build handshakes are rejected rather than silently misinterpreted.
 The replay header now contains both loadouts; the UDP packet layout remains unchanged.
 
@@ -353,7 +353,7 @@ Guard or a fresh jump without a simultaneous strike clears the pending strike,
 as does a newly inflicted stun. Heavy and low require ground at capture and execution. Defensive chords,
 jump, movement and throw-tech inputs themselves are not buffered.
 
-A confirmed light may use a heavy/low buffered during its confirmed hitstop
+A confirmed light may use a heavy/low/motion strike buffered during its confirmed hitstop
 on the first legal cancel tick. A strike entered before confirmation or on
 block/whiff cannot automatically use the cancel window; it may only execute
 as a normal move if still valid when recovery ends. Hitstop is not part of
@@ -362,7 +362,7 @@ not a motion-input parser, option-select system or finalized accessibility
 policy.
 
 Freeze, buffered move, remaining lifetime and cancel eligibility are in
-canonical state v10. The native bridge exposes input_buffer_status() with
+canonical state v11. The native bridge exposes input_buffer_status() with
 [stop, P1 move, P1 lifetime, P2 move, P2 lifetime]; the debug HUD shows
 impact stop and, when H diagnostics are enabled, queued strikes.
 
@@ -449,12 +449,12 @@ does not advance or initiate recovery. Round termination cancels further
 roll movement. There is no ground relaunch, repeated ground hit or invulnerability after
 wakeup. Overall infinite-combo safety and final balance remain unproven.
 
-The ground-hit cap and roll direction are part of canonical state v10.
+The ground-hit cap and roll direction are part of canonical state v11.
 The native bridge ground_status() returns three integers for each fighter:
 ground hit consumed, recovery roll direction, early rise available.
 The HUD shows recovery prompts and the ground-hit limit. Input bits and
-packet layouts are unchanged, but replay combat revision 10 and transport
-rules revision 11 reject old versions.
+packet layouts are unchanged, but replay combat revision 11 and transport
+rules revision 12 reject old versions.
 
 Research references: [Fighting Game Glossary: Knockdown](https://glossary.infil.net/?t=Knockdown),
 [Quick Rise](https://glossary.infil.net/?t=Quick+Rise),
@@ -502,11 +502,11 @@ introduced by the pulse. The resource does not remove previously taken
 damage; success is an escape attempt, not guaranteed safety. No claim is made
 that all possible future combo loops are eliminated.
 
-Charge and pending input are serialized in canonical state v10 along with
+Charge and pending input are serialized in canonical state v11 along with
 startup/recovery/recoil and outcomes. Native escape_status() exposes three
 integers per fighter: charge available, currently eligible, queued in hitstop.
 Godot shows charge/ready/queued/spent and escape phase. The input layout is
-unchanged; replay combat revision 10 and transport rules revision 11 reject
+unchanged; replay combat revision 11 and transport rules revision 12 reject
 previous versions. All timings, availability and risk values are provisional.
 
 Research: [Fighting Game Glossary: Burst](https://glossary.infil.net/?t=Burst),
@@ -553,12 +553,12 @@ a live round advances, never in replay, latency or direct network mode.
 Reset and latency-mode transitions preserve the selected pair. Saved replays
 restore the recorded pair and interactive takeover retains it.
 
-Canonical state v10 includes all five stable IDs for both fighters. Replay
+Canonical state v11 includes all five stable IDs for both fighters. Replay
 format v2 stores them at bytes 28–37 in P1-then-P2 slot order, following the
 existing magic/format/revision/count/final-hash/trace-hash prefix. Malformed
 IDs, wrong slots, changed valid IDs inconsistent with the final state checksum,
 and old versions are rejected. Control protocol layout is unchanged;
-rules revision 11 and initial-state checksum bind both agreed loadouts.
+rules revision 12 and initial-state checksum bind both agreed loadouts.
 Private peers must configure the same pair out of band before connection;
 there is no negotiation, server validation, matchmaking or ranked set lock yet.
 Replay hashes are diagnostic, not authentication.
@@ -576,7 +576,7 @@ No external code or game assets were imported.
 ## Directional collision geometry (experimental)
 
 The authoritative core uses closed integer rectangles, with Y up, no floating
-point or physics-engine dependency. Each of the ten selected strikes exposes
+point or physics-engine dependency. Each selectable or universal strike exposes
 an authored profile of two or three active-age rectangles, each with its own
 horizontal tip and vertical band.
 The target pose has three standing/air volumes, two crouching volumes, or one
@@ -587,7 +587,7 @@ facing lock, animation-driven geometry, multihit, or final character anatomy.
 
 Crouch pose updates on unfrozen simulation ticks, including committed low and
 sweep attacks; the explicit pose bit is frozen through hitstop and serialized
-in canonical v10. Low strikes still require a grounded target; ground strikes
+in canonical v11. Low strikes still require a grounded target; ground strikes
 still require the old and current downed state and one-hit cap. Dodge, parry,
 guard, wakeup, throw and combo-escape priorities are unchanged. Throws,
 escape pulses and body push remain separate existing center-distance rules.
@@ -601,8 +601,8 @@ The overlay shows the *current* post-resolution state, not the pre-contact
 snapshot; a trade can clear the attack volume immediately. Hurtboxes alone
 do not imply vulnerability. There is no separate eligibility/pushbox display.
 
-Replay format remains v2 with combat revision 10; wire layouts unchanged with
-rules revision 11; previous versions are deliberately rejected. Geometry and
+Replay format remains v2 with combat revision 11; wire layouts unchanged with
+rules revision 12; previous versions are deliberately rejected. Geometry and
 pose behavior remain provisional. Research: [Ikemen GO collision triggers](https://github.com/ikemen-engine/Ikemen-GO/wiki/Triggers-%28new%29)
 and [collision configuration](https://github.com/ikemen-engine/Ikemen-GO/wiki/State-controllers-%28changed%29).
 Only generic design concepts were used; no source or assets copied.
@@ -610,7 +610,7 @@ Only generic design concepts were used; no source or assets copied.
 
 ## Authored multi-active strike windows
 
-All ten catalog profiles now contain two or three active ticks, each with a
+All twelve strike profiles now contain two or three active ticks, each with a
 unique geometric profile; the first tick retains the previous volume. Total
 duration and first active age are unchanged, so extra active ticks replace
 some recovery. Each profile is static original data in moveset.rs; active
@@ -622,18 +622,65 @@ contact (hit, block, parry, dodge, ground hit) consumes the swing for this
 opponent, even if an active rectangle remains. A purely ineligible target
 (e.g. airborne against low, protected wakeup) does not consume it. Contact
 age is zero until contact, assigned from the immutable snapshot before either
-fighter's effects, serialized in canonical state v10 and cleared with a new
+fighter's effects, serialized in canonical state v11 and cleared with a new
 action or interrupted action. Hitstop freezes ages; it never duplicates damage.
-Light hit-confirm cancellation uses the actual contact age through +2, not
+Light hit-confirm cancellation (including motion strikes) uses the actual contact age through +2, not
 the first declared active age. No true multihit attacks or damage changes.
 
 H displays actual active windows and first resolved contact age. A gray
 rectangle is an authored active volume that cannot hit again; gold does not
 guarantee eligibility. Recovery removes the rectangle. Replays keep format v2
-but use combat revision 10; controls/input lengths remain unchanged, rules
-revision 11 rejects old builds. Test-only network mode "late" deliberately
+but use combat revision 11; controls/input lengths remain unchanged, rules
+revision 12 rejects old builds. Test-only network mode "late" deliberately
 exercises a second-frame Long straight hit and its spent final frame.
 
 Research: [Fighting Game Glossary: Active](https://glossary.infil.net/?t=Active)
 and [Ikemen GO active HitDef configuration](https://github.com/ikemen-engine/Ikemen-GO/wiki/State-controllers-%28new%29).
 Original geometry/timings; no external source or assets copied.
+
+
+## Facing-relative motion command prototype
+
+Two original provisional universal moves, outside the five-slot selectable
+loadout (32 combinations per fighter remain unchanged):
+
+| Input (relative to current facing) | Move | Active ages | Total | Damage | Nominal reach |
+|---|---|---|---:|---:|---:|
+| D, DF, F + fresh Heavy | Arc drive (ID 10) | 9–11 | 30 | 105 | 165 |
+| D, DB, B + fresh Light | Return kick (ID 11) | 8–9 | 28 | 90 | 135 |
+
+D is the existing crouch input, DF/DB hold down plus the appropriate
+horizontal direction, then release down and hold F/B with the attack edge.
+On keyboard P1 facing right: S, S+D, D+E or S, S+A, A+F. P2 facing left:
+Down, Down+Left, Left+J or Down, Down+Right, Right+K. Reverse horizontal
+directions when fighters switch sides. The same raw bits support pad d-pad
+and analog down/direction. No new input bits or scripted macro.
+
+Exact down must be a fresh directional edge. Each ordered direction must
+be sampled, repeated held samples allowed; no neutral gaps, shortcuts,
+opposite horizontal inputs or ambiguous attack chords. Completion within
+14 inclusive session ticks (including hitstop). A held down cannot restart
+an expired attempt. A side switch invalidates partial history rather than
+reinterpreting old world inputs; sampling uses start-of-tick facing. Guard,
+jump, airborne state, an invalid direction, attack buttons, new action,
+new stun and reset clear partial motion. Failed commands fall through to
+the existing normal/chord resolver. Valid motion consumes its history
+and uses the existing five-unfrozen-tick strike buffer; contact-confirmed
+light may cancel to either motion strike, including input entered during
+hitstop. No pre-hit or block-confirm cancel. Command strikes have normal
+single-contact geometry, no projectile, invulnerability or auto movement
+beyond existing steering.
+
+Motion state Stage/remaining/facing is serialized in canonical state v11.
+command_status() exposes both fighters' partial history; H shows it.
+IDs 10/11 are inspectable but cannot be equipped or cycled as normal slots.
+Replay format v2 header remains unchanged, combat revision 11 and transport
+rules revision 12 reject incompatible builds; raw input trace reconstructs
+motion progress and commands. The manual "commands" two-client test
+explicitly executes one move per fighter, comparing both to the offline
+reference. Modern shortcuts, penalty, charge/DP paths, dynamic special
+slots, accessibility tuning and final balance remain future work.
+
+Research: [Ikemen GO command syntax](https://github.com/ikemen-engine/Ikemen-GO/wiki/Character-features)
+and [command buffer documentation](https://github.com/ikemen-engine/Ikemen-GO/wiki/Lua).
+Original strict parser and move data; no external source or assets copied.
