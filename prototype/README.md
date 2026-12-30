@@ -938,3 +938,31 @@ and StandardMaterial3D documentation informed the original palette mapping;
 no external assets or code copied. Skin, hair, clothing meshes and final
 character models are not yet available; actual graphical rendering and
 GPU performance remain unverified in the headless environment.
+
+## Local best-of-three / best-of-five matches
+
+The training lab remains the default. Start a first-to-two or first-to-three
+local match by pressing **P** or **O**, respectively (explicitly resets the
+current round and discards an unsaved trace). Alternatively, launch with
+`godot --path prototype/client -- --set=3` or `--set=5`. Profile, controls,
+loadout and appearance CLI options can be combined with either set length.
+They are locked until the set is exited; latency and replay/training modes
+cannot be entered during a set.
+
+- A KO wins the round; simultaneous zero HP is a draw.
+- A timeout compares *exact remaining-health fractions* using integer cross
+  multiplication, rather than raw HP (profiles have different starting HP).
+- A drawn round awards neither player a win. The first player to two/three
+  wins takes the match, so draws can extend the number of rounds played.
+- The terminal round is frozen and scored once. Enter advances to a fresh
+  round with the same fighter configuration, except after the match is won.
+- R resets the whole set; either P or O exits to training and resets the
+  current round. F5 saves the current individual round to the existing replay
+  slot; save before advancing, since the current recording is replaced.
+
+The match scoreboard is local session state outside the deterministic
+single-round replay/network format. Round outcomes derive from the combat
+snapshot. Existing replay format/revisions and wire checksums are unchanged;
+replaying a round does not reconstruct the full set scoreboard. Networked
+multi-round synchronization, round intro/outro timing, rematch negotiation
+and persistent match history are not implemented yet.
