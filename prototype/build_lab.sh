@@ -10,5 +10,6 @@ cargo test --locked --manifest-path Cargo.toml
 cargo build --locked --release --manifest-path bridge/Cargo.toml "$@"
 mkdir -p client/bin
 cp bridge/target/release/libzero_frame_bridge.so client/bin/
-"${GODOT:-godot}" --headless --path client --editor --quit-after 120
+"${GODOT:-godot}" --headless --path client --import
 "${GODOT:-godot}" --headless --path client --script res://smoke.gd
+"${GODOT:-godot}" --headless --path client --script res://practice_smoke.gd
