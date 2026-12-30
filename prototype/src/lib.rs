@@ -108,9 +108,9 @@ impl State {
     pub fn styles(&self)->[controls::Style;2] {self.fighters.map(|f| f.style)}
     pub fn accepts(&self,input:[u8;2])->bool {self.fighters.iter().zip(input).all(|(f,b)|f.style.accepts(b))}
     pub fn reset(&mut self) { *self = Self::with_config(self.movesets(),self.styles()); }
-    /// Canonical encoding v13 includes all combat state, independent of struct padding.
+    /// Canonical encoding v14 includes all combat state, independent of struct padding.
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        let mut b=vec![13];
+        let mut b=vec![14];
         b.extend(self.tick.to_le_bytes()); b.extend(self.remaining.to_le_bytes());
         b.push(self.hitstop);
         b.extend(self.throw_hold.map_or([0,0,0],|h|[1,h.attacker,h.remaining]));
