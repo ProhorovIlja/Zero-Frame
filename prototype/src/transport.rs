@@ -5,12 +5,16 @@ use std::collections::{BTreeMap, VecDeque};
 
 const WINDOW: usize = MAX_INPUTS;
 const CONTROL_MAGIC: &[u8;4] = b"ZFCT";
-const CONTROL_SIZE: usize = 32;
+const CONTROL_SIZE: usize = 64;
+const CHECK_STRIDE: u64 = 8;
+const MAX_CHECK_BACKLOG: u64 = 64;
+pub const MAX_LEAD: u64 = 8;
+const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 // Bump on incompatible combat rules, serialization or session protocol changes.
-const RULES_REVISION: u16 = 1;
+const RULES_REVISION: u16 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Error { Configuration, Format, Context, Rules, AckAhead, Future, Conflict, Simulation }
+pub enum Error { Configuration, Format, Context, Rules, AckAhead, Future, Conflict, Simulation, Desync, Checkpoint, Timeout }
 
 pub struct Endpoint {
     peer: Peer,
@@ -22,6 +26,14 @@ pub struct Endpoint {
     offered: u64,
     outgoing: VecDeque<u8>,
     future: BTreeMap<u64,u8>,
+    remote_frame: u64,
+    collected: u64,
+    verified: u64,
+    remote_verified: u64,
+    checks: BTreeMap<u64,u64>,
+    pending_check: Option<(u64,u64)>,
+    failed: Option<Error>,
+    lead_stalls: u64,
 }
 
 impl Endpoint {
@@ -31,6 +43,8 @@ impl Endpoint {
             peer:Peer::new(state,usize::from(player),WINDOW).map_err(|_| Error::Configuration)?,
             session,player,initial_checksum:state.checksum(),ready:false,acked:0,offered:0,
             outgoing:VecDeque::new(),future:BTreeMap::new(),
+            remote_frame:0,collected:0,verified:0,remote_verified:0,
+            checks:BTreeMap::new(),pending_check:None,failed:None,lead_stalls:0,
         })
     }
     pub fn peer(&self) -> &Peer { &self.peer }
@@ -38,14 +52,47 @@ impl Endpoint {
     pub fn player(&self) -> u8 { self.player }
     pub fn acked_before(&self) -> u64 { self.acked }
     pub fn unacked(&self) -> usize { self.outgoing.len() }
+    pub fn remote_frame(&self) -> u64 { self.remote_frame }
+    pub fn verified_before(&self) -> u64 { self.verified }
+    pub fn remote_verified_before(&self) -> u64 { self.remote_verified }
+    pub fn failed(&self) -> Option<Error> { self.failed }
+    pub fn lead_stalls(&self) -> u64 { self.lead_stalls }
+
+    fn fail(&mut self, error:Error) -> Error {
+        self.failed=Some(error); error
+    }
+    fn refresh_checks(&mut self) -> Result<(),Error> {
+        while let Some(next)=self.collected.checked_add(CHECK_STRIDE) {
+            if next>self.peer.confirmed_before() { break; }
+            let state=self.peer.confirmed_state_at(next).ok_or(Error::Simulation)?;
+            self.checks.insert(next,state.checksum());
+            self.collected=next;
+        }
+        if let Some((frame,hash))=self.pending_check {
+            if let Some(&ours)=self.checks.get(&frame) {
+                if ours!=hash { return Err(self.fail(Error::Desync)); }
+                self.verified=frame;
+                self.pending_check=None;
+            }
+        }
+        let retire=self.verified.min(self.remote_verified);
+        self.checks.retain(|&frame,_| frame>retire);
+        Ok(())
+    }
 
     /// False = wait for handshake/ack/prediction capacity; caller retries that frame.
     pub fn advance(&mut self, local: u8) -> Result<bool,Error> {
+        if let Some(e)=self.failed { return Err(e); }
         if local > 31 { return Err(Error::Format); }
         if !self.ready || self.outgoing.len() == WINDOW { return Ok(false); }
         let f=self.peer.frame();
+        if f.saturating_sub(self.remote_frame)>=MAX_LEAD {
+            self.lead_stalls=self.lead_stalls.saturating_add(1);
+            return Ok(false);
+        }
+        if f.saturating_sub(self.verified.min(self.remote_verified))>=MAX_CHECK_BACKLOG { return Ok(false); }
         match self.peer.advance(local,self.future.get(&f).copied()) {
-            Ok(()) => { self.future.remove(&f); self.outgoing.push_back(local); Ok(true) }
+            Ok(()) => { self.future.remove(&f); self.outgoing.push_back(local); self.refresh_checks()?; Ok(true) }
             Err(PeerError::WindowFull) => Ok(false),
             Err(_) => Err(Error::Simulation),
         }
@@ -56,18 +103,27 @@ impl Endpoint {
     pub fn control(&self) -> [u8;CONTROL_SIZE] {
         let mut b=[0;CONTROL_SIZE];
         b[..4].copy_from_slice(CONTROL_MAGIC);
-        b[4]=1; b[5]=self.player;
+        b[4]=2; b[5]=self.player;
         b[6..8].copy_from_slice(&RULES_REVISION.to_le_bytes());
         b[8..16].copy_from_slice(&self.session.to_le_bytes());
         b[16..24].copy_from_slice(&self.initial_checksum.to_le_bytes());
         b[24..32].copy_from_slice(&self.peer.confirmed_before().to_le_bytes());
+        b[32..40].copy_from_slice(&self.peer.frame().to_le_bytes());
+        // Stop-and-wait checksum exchange, independent of input ACKs.
+        if let Some(next)=self.remote_verified.checked_add(CHECK_STRIDE) {
+            if let Some(&hash)=self.checks.get(&next) {
+                b[40..48].copy_from_slice(&next.to_le_bytes());
+                b[48..56].copy_from_slice(&hash.to_le_bytes());
+            }
+        }
+        b[56..64].copy_from_slice(&self.verified.to_le_bytes());
         b
     }
 
     /// Re-send the entire unacknowledged input window, never evicting an
     /// unacknowledged local frame. Offered is an upper bound for remote ACKs.
     pub fn inputs(&mut self) -> Option<Vec<u8>> {
-        if !self.ready || self.outgoing.is_empty() { return None; }
+        if self.failed.is_some() || !self.ready || self.outgoing.is_empty() { return None; }
         let p=Packet { session:self.session,sender:self.player,first_frame:self.acked,
             confirmed_before:self.peer.confirmed_before(),inputs:self.outgoing.iter().copied().collect() };
         let b=p.encode().expect("bounded, validated outgoing inputs");
@@ -87,8 +143,9 @@ impl Endpoint {
     }
 
     pub fn receive(&mut self, bytes: &[u8]) -> Result<(),Error> {
+        if let Some(e)=self.failed { return Err(e); }
         if bytes.starts_with(CONTROL_MAGIC) {
-            if bytes.len()!=CONTROL_SIZE || bytes[4]!=1 { return Err(Error::Format); }
+            if bytes.len()!=CONTROL_SIZE || bytes[4]!=2 { return Err(Error::Format); }
             if bytes[5]!=1-self.player || u64::from_le_bytes(bytes[8..16].try_into().unwrap())!=self.session {
                 return Err(Error::Context);
             }
@@ -98,9 +155,31 @@ impl Endpoint {
             }
             let ack=u64::from_le_bytes(bytes[24..32].try_into().unwrap());
             self.validate_ack(ack)?;
+            let remote_frame=u64::from_le_bytes(bytes[32..40].try_into().unwrap());
+            let check=u64::from_le_bytes(bytes[40..48].try_into().unwrap());
+            let hash=u64::from_le_bytes(bytes[48..56].try_into().unwrap());
+            let verified=u64::from_le_bytes(bytes[56..64].try_into().unwrap());
+            if ack>remote_frame || remote_frame.saturating_sub(self.peer.frame())>WINDOW as u64 ||
+                check>ack || verified>ack || check%CHECK_STRIDE!=0 || verified%CHECK_STRIDE!=0 ||
+                (check==0 && hash!=0) || verified>self.collected ||
+                verified>self.remote_verified.saturating_add(CHECK_STRIDE) ||
+                check>self.verified.saturating_add(CHECK_STRIDE) {
+                return Err(Error::Checkpoint);
+            }
+            if check>self.verified {
+                if self.pending_check.is_some_and(|p| p!=(check,hash)) {
+                    return Err(self.fail(Error::Desync));
+                }
+                if self.checks.get(&check).is_some_and(|&ours| ours!=hash) {
+                    return Err(self.fail(Error::Desync));
+                }
+                self.pending_check=Some((check,hash));
+            }
             self.apply_ack(ack);
+            self.remote_frame=self.remote_frame.max(remote_frame);
+            self.remote_verified=self.remote_verified.max(verified);
             self.ready=true;
-            return Ok(());
+            return self.refresh_checks();
         }
         let packet=Packet::decode(bytes,self.session,1-self.player).map_err(|_| Error::Format)?;
         if !self.ready { return Err(Error::Context); }
@@ -132,7 +211,7 @@ impl Endpoint {
             }
         }
         self.apply_ack(packet.confirmed_before);
-        Ok(())
+        self.refresh_checks()
     }
 }
 
@@ -142,6 +221,8 @@ pub struct LoopbackLink {
     socket: std::net::UdpSocket,
     endpoint: Endpoint,
     rejected: u64,
+    last_valid: std::time::Instant,
+    timed_out: bool,
 }
 
 impl LoopbackLink {
@@ -154,22 +235,34 @@ impl LoopbackLink {
         let socket=UdpSocket::bind((Ipv4Addr::LOCALHOST,local_port))?;
         socket.connect((Ipv4Addr::LOCALHOST,remote_port))?;
         socket.set_nonblocking(true)?;
-        Ok(Self { socket,endpoint,rejected:0 })
+        Ok(Self { socket,endpoint,rejected:0,last_valid:std::time::Instant::now(),timed_out:false })
     }
     pub fn endpoint(&self) -> &Endpoint { &self.endpoint }
     pub fn rejected(&self) -> u64 { self.rejected }
+    pub fn failure(&self) -> Option<Error> { if self.timed_out { Some(Error::Timeout) } else { self.endpoint.failed() } }
+    fn check_timeout(&mut self, now:std::time::Instant) -> std::io::Result<()> {
+        if now.saturating_duration_since(self.last_valid)>=TIMEOUT { self.timed_out=true; }
+        if self.timed_out { Err(std::io::Error::new(std::io::ErrorKind::TimedOut,"loopback peer timeout")) } else { Ok(()) }
+    }
     pub fn poll(&mut self) -> std::io::Result<()> {
         use std::io::ErrorKind;
+        if self.timed_out { return self.check_timeout(std::time::Instant::now()); }
+        if self.endpoint.failed().is_some() { return Err(std::io::Error::new(ErrorKind::InvalidData,"terminal desync")); }
         // Large enough to reject an oversized UDP datagram without truncation.
         let mut buf=[0u8;65536];
         // Cap work per game tick, even with unexpected/malformed traffic.
         for _ in 0..64 {
             match self.socket.recv(&mut buf) {
-                Ok(n) => if self.endpoint.receive(&buf[..n]).is_err() { self.rejected=self.rejected.saturating_add(1); },
+                Ok(n) => match self.endpoint.receive(&buf[..n]) {
+                    Ok(()) => self.last_valid=std::time::Instant::now(),
+                    Err(Error::Desync) => return Err(std::io::Error::new(ErrorKind::InvalidData,"confirmed state desync")),
+                    Err(_) => self.rejected=self.rejected.saturating_add(1),
+                },
                 Err(e) if matches!(e.kind(),ErrorKind::WouldBlock | ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset) => break,
                 Err(e) => return Err(e),
             }
         }
+        self.check_timeout(std::time::Instant::now())?;
         self.send(&self.endpoint.control())?;
         if let Some(inputs)=self.endpoint.inputs() { self.send(&inputs)?; }
         Ok(())
@@ -183,7 +276,7 @@ impl LoopbackLink {
             Err(e) => Err(e),
         }
     }
-    pub fn advance(&mut self, local:u8) -> Result<bool,Error> { self.endpoint.advance(local) }
+    pub fn advance(&mut self, local:u8) -> Result<bool,Error> { if self.timed_out { Err(Error::Timeout) } else { self.endpoint.advance(local) } }
 }
 
 #[cfg(test)]
@@ -215,6 +308,8 @@ mod tests {
     #[test]
     fn bounded_windows_and_atomic_conflict_rejection() {
         let (mut a,mut b)=pair(); handshake(&mut a,&mut b);
+        let old=b.control();
+        a.remote_frame=WINDOW as u64; // isolate send window from pacing
         for _ in 0..WINDOW { assert_eq!(a.advance(RIGHT),Ok(true)); }
         assert_eq!(a.advance(RIGHT),Ok(false));
         let bytes=a.inputs().unwrap(); b.receive(&bytes).unwrap();
@@ -224,14 +319,14 @@ mod tests {
         assert_eq!(b.future.len(),WINDOW);
         let too_far=Packet { session:123,sender:0,first_frame:32,confirmed_before:0,inputs:vec![0] }.encode().unwrap();
         assert_eq!(b.receive(&too_far),Err(Error::Future));
-        for _ in 0..WINDOW { b.advance(LEFT).unwrap(); }
+        b.remote_frame=WINDOW as u64;
+        for _ in 0..WINDOW { assert_eq!(b.advance(LEFT),Ok(true)); }
         a.receive(&b.inputs().unwrap()).unwrap();
         a.receive(&b.control()).unwrap();
         assert_eq!(a.unacked(),0);
         assert_eq!(a.peer.state(),b.peer.state());
         assert_eq!(a.advance(0),Ok(true));
         // Reordered old ACK must never rewind the cumulative boundary.
-        let mut old=b.control(); old[24..32].copy_from_slice(&0u64.to_le_bytes());
         a.receive(&old).unwrap(); assert_eq!(a.acked_before(),32);
     }
     #[test]
@@ -266,14 +361,79 @@ mod tests {
                     }
                 }
             }
-            if a.peer.confirmed_before()==900 && b.peer.confirmed_before()==900 && a.unacked()==0 && b.unacked()==0 {
+            if a.peer.confirmed_before()==900 && b.peer.confirmed_before()==900 && a.unacked()==0 && b.unacked()==0 && a.verified>=896 && b.verified>=896 && a.remote_verified>=896 && b.remote_verified>=896 {
                 assert_eq!(a.peer.state(),trace); assert_eq!(b.peer.state(),trace);
                 assert!(dropped>0 && duplicates>0);
-                println!("RELIABLE_SIM=PASS frames=900 ticks={tick} dropped={dropped} duplicates={duplicates}");
+                println!("RELIABLE_SIM=PASS frames=900 ticks={tick} dropped={dropped} duplicates={duplicates} verified={} lead_stalls={}",a.verified,a.lead_stalls+b.lead_stalls);
                 return;
             }
         }
         panic!("delivery never converged");
+    }
+    #[test]
+    fn pacing_stalls_and_resumes_without_losing_inputs() {
+        let (mut a,mut b)=pair(); handshake(&mut a,&mut b);
+        for _ in 0..MAX_LEAD { assert_eq!(a.advance(RIGHT),Ok(true)); }
+        let before=a.peer.state();
+        assert_eq!(a.advance(ATTACK),Ok(false));
+        assert_eq!(a.peer.state(),before);
+        assert_eq!(a.lead_stalls(),1);
+        // Keep polling while stalled; the slower peer can catch up.
+        b.receive(&a.inputs().unwrap()).unwrap();
+        b.advance(LEFT).unwrap();
+        a.receive(&b.control()).unwrap();
+        assert_eq!(a.advance(ATTACK),Ok(true));
+        assert_eq!(a.peer.frame(),MAX_LEAD+1);
+    }
+    #[test]
+    fn confirmed_checkpoint_mismatch_is_terminal() {
+        let (mut a,mut b)=pair(); handshake(&mut a,&mut b);
+        for _ in 0..CHECK_STRIDE {
+            a.advance(RIGHT).unwrap(); b.advance(LEFT).unwrap();
+        }
+        assert_eq!(a.collected,0); // predicted inputs aren't checksum evidence
+        assert_eq!(a.peer.confirmed_state_at(CHECK_STRIDE),None);
+        let ad=a.inputs().unwrap(); let bd=b.inputs().unwrap();
+        a.receive(&bd).unwrap(); b.receive(&ad).unwrap();
+        assert_eq!(a.collected,CHECK_STRIDE);
+        assert_eq!(a.peer.state(),b.peer.state());
+        let mut corrupt=b.control();
+        assert_eq!(u64::from_le_bytes(corrupt[40..48].try_into().unwrap()),CHECK_STRIDE);
+        corrupt[48]^=1;
+        let before=a.peer.state();
+        assert_eq!(a.receive(&corrupt),Err(Error::Desync));
+        assert_eq!(a.failed(),Some(Error::Desync));
+        assert_eq!(a.advance(0),Err(Error::Desync));
+        assert_eq!(a.receive(&b.control()),Err(Error::Desync));
+        assert_eq!(a.peer.state(),before);
+    }
+    #[test]
+    fn pending_checkpoint_waits_for_confirmed_state() {
+        let (mut a,mut b)=pair(); handshake(&mut a,&mut b);
+        for _ in 0..CHECK_STRIDE { a.advance(RIGHT).unwrap(); b.advance(LEFT).unwrap(); }
+        let ad=a.inputs().unwrap(); let bd=b.inputs().unwrap();
+        b.receive(&ad).unwrap();
+        a.receive(&b.control()).unwrap();
+        assert_eq!(a.verified,0);
+        assert!(a.pending_check.is_some());
+        a.receive(&bd).unwrap();
+        assert_eq!(a.verified,CHECK_STRIDE);
+        b.receive(&a.control()).unwrap();
+        assert_eq!(b.verified,CHECK_STRIDE);
+        a.receive(&b.control()).unwrap();
+        assert_eq!(a.remote_verified,CHECK_STRIDE);
+        assert!(a.checks.is_empty());
+    }
+    #[test]
+    fn timeout_is_sticky_and_stops_simulation() {
+        let remote=std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut link=LoopbackLink::bind(0,remote.local_addr().unwrap().port(),44,0).unwrap();
+        let start=link.last_valid;
+        assert!(link.check_timeout(start+TIMEOUT-std::time::Duration::from_millis(1)).is_ok());
+        assert_eq!(link.check_timeout(start+TIMEOUT).unwrap_err().kind(),std::io::ErrorKind::TimedOut);
+        assert_eq!(link.failure(),Some(Error::Timeout));
+        assert_eq!(link.advance(0),Err(Error::Timeout));
+        assert!(link.check_timeout(start).is_err());
     }
     fn input(player:u8,f:u64)->u8 {
         if player==0 { if f%19==0 { ATTACK } else { RIGHT } }
