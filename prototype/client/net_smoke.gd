@@ -25,6 +25,10 @@ func _initialize() -> void:
 			push_error("Reference trace did not exercise hitstop and buffered combo")
 			quit(7)
 			return
+		if (i == 52 and reference.movement_data()[1] != 2) or (i == 65 and reference.movement_data()[1] != 3):
+			push_error("Reference trace did not exercise ground and air dash")
+			quit(8)
+			return
 	physics_frame.connect(tick)
 
 func input_pair(frame: int) -> Array[int]:
@@ -32,6 +36,10 @@ func input_pair(frame: int) -> Array[int]:
 	if frame == 12: return [4,0]
 	if frame == 16: return [32,0]
 	if frame < 50: return [0,0]
+	if frame == 50 or frame == 52: return [1,0]
+	if frame == 62: return [8,0]
+	if frame == 63 or frame == 65: return [2,0]
+	if frame < 85: return [0,0]
 	return [48 if frame % 41 == 0 else (68 if frame % 19 == 0 else 2), 24 if frame % 29 == 0 else (20 if frame % 37 == 0 else (80 if frame % 7 == 0 else 1))]
 
 func tick() -> void:
