@@ -29,7 +29,7 @@ try:
     for player, proc in enumerate(processes):
         out, _ = proc.communicate(timeout=max(0.1, deadline-time.monotonic()))
         print(out, end="")
-        match = re.search(rf"NET_CLIENT_PASS player={player} frames=180 checksum=([0-9a-f]{{16}})", out)
+        match = re.search(rf"NET_CLIENT_PASS player={player} frames=180 checksum=([0-9a-f]{{16}}) corrections=\d+ rejected=\d+ checked=176 peer_checked=176", out)
         if proc.returncode != 0 or not match:
             raise RuntimeError(f"Godot client {player} failed: {proc.returncode}")
         checksums.append(match.group(1))
@@ -41,3 +41,18 @@ finally:
         if proc.poll() is None:
             proc.kill()
         proc.wait()
+
+# Real wall-clock timeout check; hold the silent remote socket open throughout.
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as silent, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as local:
+    silent.bind(("127.0.0.1", 0))
+    local.bind(("127.0.0.1", 0))
+    local_port = local.getsockname()[1]
+    local.close()
+    out = subprocess.run([engine, "--headless", "--path", str(root / "client"),
+                          "--script", "res://timeout_smoke.gd", "--",
+                          str(local_port), str(silent.getsockname()[1])],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, timeout=12)
+    print(out.stdout, end="")
+    if out.returncode != 0 or "GODOT_TIMEOUT=PASS" not in out.stdout:
+        raise RuntimeError("Godot peer timeout test failed")
