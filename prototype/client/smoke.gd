@@ -482,6 +482,39 @@ func _initialize() -> void:
 	ok = check(not scene.view_3d and arena.viewport.render_target_update_mode == SubViewport.UPDATE_DISABLED and scene.core.checksum() == view_checksum,"2D view toggle independent from core") and ok
 	scene._unhandled_key_input(event)
 	ok = check(scene.view_3d and arena.viewport.render_target_update_mode == SubViewport.UPDATE_ALWAYS and scene.core.checksum() == view_checksum,"3D view toggle independent from core") and ok
+	# Authoritative effects reconstruct from the current snapshot, not callbacks.
+	scene.core.reset()
+	for i in range(12): scene.core.step(2,1)
+	scene.core.step(4,0)
+	for i in range(3): scene.core.step(0,0)
+	arena.sync(scene.core)
+	var data: PackedInt32Array = scene.core.impact_data()
+	var fx: Node3D = arena.effects
+	var fx_hash: String = scene.core.checksum()
+	var at_hit: Vector3 = fx.bursts[0].position
+	ok = check(data.size() == 24 and data[0] == 1 and data[1] == 0 and fx.bursts[0].visible and fx.shards[0].size() == 8,"pooled impact on actual hit") and ok
+	ok = check(at_hit.is_equal_approx(Vector3(data[2]*0.01,data[3]*0.015,0.40)),"impact world-space anchor") and ok
+	arena.sync(scene.core)
+	ok = check(scene.core.checksum() == fx_hash and fx.bursts[0].position == at_hit,"FX sampling read-only") and ok
+	ok = check(scene.core.replay_current() and scene.core.seek_replay(15),"seek before impact") and ok
+	arena.sync(scene.core)
+	ok = check(not fx.bursts[0].visible and scene.core.impact_data()[0] == 0,"seek removes impact") and ok
+	ok = check(scene.core.seek_replay(16),"seek actual impact") and ok
+	arena.sync(scene.core)
+	ok = check(fx.bursts[0].visible and fx.bursts[0].position == at_hit and scene.core.checksum() == fx_hash,"seek restores impact") and ok
+	event.physical_keycode = KEY_Y
+	scene._unhandled_key_input(event)
+	ok = check(not scene.effects_enabled and not fx.bursts[0].visible and scene.core.checksum() == fx_hash,"FX toggle independent of match") and ok
+	scene._unhandled_key_input(event)
+	arena.sync(scene.core)
+	ok = check(scene.effects_enabled and fx.bursts[0].visible and scene.core.checksum() == fx_hash,"FX re-enable restores current event") and ok
+	scene.core.reset()
+	scene.core.step(1,0)
+	scene.core.step(0,0)
+	scene.core.step(1,0)
+	arena.sync(scene.core)
+	ok = check(fx.trails[0].visible and not fx.bursts[0].visible,"dash trail and reset clears old burst") and ok
+	if ok: print("COMBAT_FX_SMOKE=PASS")
 	scene.snapshot = scene.core.snapshot()
 	scene.queue_redraw()
 	if ok: print("ARENA_3D_SMOKE=PASS")
