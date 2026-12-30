@@ -165,7 +165,7 @@ implementation does not include GGRS code.
 ## Confirmed checksums, pacing and timeout (control protocol v2)
 
 The control datagram is now 64 bytes, incompatible with v1. The input datagram
-format is unchanged. Current rules revision is 9. Clients must run the same build.
+format is unchanged. Current rules revision is 10. Clients must run the same build.
 Every 8 confirmed simulation frames, the endpoint records a diagnostic checksum
 of the state at that boundary, never the predicted state. A stop-and-wait
 exchange repeats each checkpoint until the other client reports verification;
@@ -218,7 +218,7 @@ tools, and no training input is injected into network matches.
 | F9 | Load the saved replay slot and pause |
 | , / . | Seek back/forward 60 frames during ordinary replay; pause at result |
 | Escape / N | Toggle pause / advance one frame while paused |
-| H | Toggle debug center-distance attack/push ranges |
+| H | Toggle authoritative strike/hurtbox overlay |
 | F12 | Select attack slot for customization |
 | F10 / F11 | Cycle P1 / P2 compatible strike and start a paused new local round |
 | R | Reset to live match, keep dummy clip in memory, stop recording/loop |
@@ -229,10 +229,10 @@ reactive script; its recording is in memory only. Takeover branches stop at the
 source end or an earlier round end, and can be saved separately before resetting.
 Save the original first if needed. Frame display reports the actual input mask
 and current attack phase, stun, result and latest received combo; no measured
-frame advantage or per-limb hitboxes are implemented yet. Debug range overlays represent the
-existing center-distance tests, not animated geometry.
+frame advantage or animation-driven per-limb hitboxes are implemented yet. H shows
+the actual current integer strike and hurt volumes. Special eligibility rules still apply.
 
-Replay format `ZFRP` v2, combat revision 8: a fixed little-endian 38-byte header
+Replay format `ZFRP` v2, combat revision 9: a fixed little-endian 38-byte header
 (including ten strike IDs) and two input bytes per frame, capped at 11,918 bytes. Length, magic/version,
 input masks, no frames after round end, trace and final diagnostic checksums are
 validated before replacing live state. The file contains no executable scripts,
@@ -284,15 +284,15 @@ reduce hitstun by two ticks per prior hit with a four-tick floor. This is a
 limited chain prototype, not proof against all infinite sequences.
 
 All contacts use the same immutable post-movement fighter snapshot, so
-simultaneous hits trade independently of iteration order. Collision remains
-center-distance based, not directional per-limb animation hitboxes. HUD H
-shows diagnostic reach, not actual mesh collision. Numeric combo damage is
+simultaneous hits trade independently of iteration order. Catalog strikes now
+use directional integer rectangle overlaps against pose-dependent hurtboxes.
+HUD H shows current authoritative volumes, not animated mesh collision. Numeric combo damage is
 damage received during the latest hit sequence, retained until the next hit
 sequence or reset. No general offensive meter, chip, air combos, character progression or final balance are implemented by this stage.
 
 Input bits 5 and 6 now represent heavy and crouch. Bit 7 is reserved and invalid
-for wire/replay/training. Canonical state serialization is v8; replay combat
-revision is 8 and transport rules revision is 9. Previous combat replays and
+for wire/replay/training. Canonical state serialization is v9; replay combat
+revision is 9 and transport rules revision is 10. Previous combat replays and
 previous build handshakes are rejected rather than silently misinterpreted.
 The replay header now contains both loadouts; the UDP packet layout remains unchanged.
 
@@ -362,7 +362,7 @@ not a motion-input parser, option-select system or finalized accessibility
 policy.
 
 Freeze, buffered move, remaining lifetime and cancel eligibility are in
-canonical state v8. The native bridge exposes input_buffer_status() with
+canonical state v9. The native bridge exposes input_buffer_status() with
 [stop, P1 move, P1 lifetime, P2 move, P2 lifetime]; the debug HUD shows
 impact stop and, when H diagnostics are enabled, queued strikes.
 
@@ -449,12 +449,12 @@ does not advance or initiate recovery. Round termination cancels further
 roll movement. There is no ground relaunch, repeated ground hit or invulnerability after
 wakeup. Overall infinite-combo safety and final balance remain unproven.
 
-The ground-hit cap and roll direction are part of canonical state v8.
+The ground-hit cap and roll direction are part of canonical state v9.
 The native bridge ground_status() returns three integers for each fighter:
 ground hit consumed, recovery roll direction, early rise available.
 The HUD shows recovery prompts and the ground-hit limit. Input bits and
-packet layouts are unchanged, but replay combat revision 8 and transport
-rules revision 9 reject old versions.
+packet layouts are unchanged, but replay combat revision 9 and transport
+rules revision 10 reject old versions.
 
 Research references: [Fighting Game Glossary: Knockdown](https://glossary.infil.net/?t=Knockdown),
 [Quick Rise](https://glossary.infil.net/?t=Quick+Rise),
@@ -502,11 +502,11 @@ introduced by the pulse. The resource does not remove previously taken
 damage; success is an escape attempt, not guaranteed safety. No claim is made
 that all possible future combo loops are eliminated.
 
-Charge and pending input are serialized in canonical state v8 along with
+Charge and pending input are serialized in canonical state v9 along with
 startup/recovery/recoil and outcomes. Native escape_status() exposes three
 integers per fighter: charge available, currently eligible, queued in hitstop.
 Godot shows charge/ready/queued/spent and escape phase. The input layout is
-unchanged; replay combat revision 8 and transport rules revision 9 reject
+unchanged; replay combat revision 9 and transport rules revision 10 reject
 previous versions. All timings, availability and risk values are provisional.
 
 Research: [Fighting Game Glossary: Burst](https://glossary.infil.net/?t=Burst),
@@ -553,12 +553,12 @@ a live round advances, never in replay, latency or direct network mode.
 Reset and latency-mode transitions preserve the selected pair. Saved replays
 restore the recorded pair and interactive takeover retains it.
 
-Canonical state v8 includes all five stable IDs for both fighters. Replay
+Canonical state v9 includes all five stable IDs for both fighters. Replay
 format v2 stores them at bytes 28–37 in P1-then-P2 slot order, following the
 existing magic/format/revision/count/final-hash/trace-hash prefix. Malformed
 IDs, wrong slots, changed valid IDs inconsistent with the final state checksum,
 and old versions are rejected. Control protocol layout is unchanged;
-rules revision 9 and initial-state checksum bind both agreed loadouts.
+rules revision 10 and initial-state checksum bind both agreed loadouts.
 Private peers must configure the same pair out of band before connection;
 there is no negotiation, server validation, matchmaking or ranked set lock yet.
 Replay hashes are diagnostic, not authentication.
@@ -571,3 +571,35 @@ selected strikes for both players against an offline reference.
 Research: [Ikemen GO character features](https://github.com/ikemen-engine/Ikemen-GO/wiki/Character-features)
 and its [common configuration](https://github.com/ikemen-engine/Ikemen-GO/blob/develop/src/resources/defaultConfig.ini).
 No external code or game assets were imported.
+
+
+## Directional collision geometry (experimental)
+
+The authoritative core uses closed integer rectangles, with Y up, no floating
+point or physics-engine dependency. Each of the ten selected strikes exposes
+one active-age rectangle with its own horizontal tip and vertical band.
+The target pose has three standing/air volumes, two crouching volumes, or one
+downed volume. A normal standing torso retains nominal center-based reach;
+actual limb/pose overlaps can be shorter or longer than the old distance test.
+Coordinates mirror with the existing automatic facing update. This is not
+facing lock, animation-driven geometry, multihit, or final character anatomy.
+
+Crouch pose updates on unfrozen simulation ticks, including committed low and
+sweep attacks; the explicit pose bit is frozen through hitstop and serialized
+in canonical v9. Low strikes still require a grounded target; ground strikes
+still require the old and current downed state and one-hit cap. Dodge, parry,
+guard, wakeup, throw and combo-escape priorities are unchanged. Throws,
+escape pulses and body push remain separate existing center-distance rules.
+
+H toggles teal physical hurtboxes and gold current active strike rectangles.
+The native collision_boxes() API emits flat [player,kind,left,bottom,right,top]
+records (kind 0 hurt, 1 strike). Crouch_status exposes both pose bits.
+The overlay shows the *current* post-resolution state, not the pre-contact
+snapshot; a trade can clear the attack volume immediately. Hurtboxes alone
+do not imply vulnerability. There is no separate eligibility/pushbox display.
+
+Replay format remains v2 with combat revision 9; wire layouts unchanged with
+rules revision 10; previous versions are deliberately rejected. Geometry and
+pose behavior remain provisional. Research: [Ikemen GO collision triggers](https://github.com/ikemen-engine/Ikemen-GO/wiki/Triggers-%28new%29)
+and [collision configuration](https://github.com/ikemen-engine/Ikemen-GO/wiki/State-controllers-%28changed%29).
+Only generic design concepts were used; no source or assets copied.
