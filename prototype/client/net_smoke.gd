@@ -33,6 +33,10 @@ func _initialize() -> void:
 			push_error("Reference trace did not exercise ground-game sequence")
 			quit(9)
 			return
+		if (i == 168 and (reference.snapshot()[9] != 467 or reference.escape_status()[4] != 1)) or (i == 169 and reference.escape_status()[5] != 1) or (i == 177 and (reference.frame_data()[14] != 12 or reference.escape_status()[3] != 0)):
+			push_error("Reference trace did not exercise combo escape")
+			quit(10)
+			return
 	physics_frame.connect(tick)
 
 func input_pair(frame: int) -> Array[int]:
@@ -45,7 +49,9 @@ func input_pair(frame: int) -> Array[int]:
 	if frame == 63 or frame == 65: return [2,0]
 	if frame < 85: return [0,0]
 	if frame < 110: return [2,1]
-	if frame < 150: return [96 if frame == 110 else (36 if frame == 133 else 0),10 if frame == 139 else 0]
+	if frame < 146: return [96 if frame == 110 else (36 if frame == 133 else 0),10 if frame == 139 else 0]
+	if frame < 155: return [2,1]
+	if frame < 185: return [4 if frame == 155 else (32 if frame == 159 else 0),24 if frame == 169 else 0]
 	return [48 if frame % 41 == 0 else (68 if frame % 19 == 0 else 2), 24 if frame % 29 == 0 else (20 if frame % 37 == 0 else (80 if frame % 7 == 0 else 1))]
 
 func tick() -> void:
