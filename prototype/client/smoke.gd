@@ -27,6 +27,18 @@ func _initialize() -> void:
 	ok = check(c.snapshot()[3] > 0, "jump mismatch") and ok
 	c.reset()
 	ok = check(c.snapshot()[0] == 0 and c.snapshot()[9] == 1000, "reset mismatch") and ok
+	var profiles: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(not profiles.configure_profiles(PackedInt32Array([3,0])) and profiles.configure_profiles(PackedInt32Array([1,2])),"validated profile pair") and ok
+	ok = check(profiles.snapshot()[4] == 900 and profiles.snapshot()[9] == 1100 and profiles.profile_info(1)[1] == 10,"profile health and speed metadata") and ok
+	profiles.step(2,1)
+	ok = check(profiles.snapshot()[2] == -90 and profiles.snapshot()[7] == 94 and not profiles.configure_profiles(PackedInt32Array([0,0])),"profile movement and lock") and ok
+	var profiles_restore: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(profiles_restore.load_replay(profiles.replay_bytes()) and profiles_restore.seek_replay(1) and profiles_restore.checksum() == profiles.checksum(),"profile replay") and ok
+	profiles.set_latency_lab(true)
+	ok = check(profiles.fighter_profiles() == PackedInt32Array([1,2]) and profiles.snapshot()[4] == 900,"profile latency reset") and ok
+	profiles.set_latency_lab(false)
+	ok = check(profiles.fighter_profiles() == PackedInt32Array([1,2]) and profiles.snapshot()[9] == 1100,"profile local reset") and ok
+	if ok: print("FIGHTER_PROFILE_SMOKE=PASS")
 	# Authoritative hit/hurt geometry, including pose and mirror transform.
 	var geom: Object = ClassDB.instantiate("CombatBridge")
 	var boxes: PackedInt32Array = geom.collision_boxes()
@@ -357,7 +369,7 @@ func _initialize() -> void:
 		training.step(4 if i % 17 == 0 else 2,1)
 	var original: String = training.checksum()
 	var replay: PackedByteArray = training.replay_bytes()
-	ok = check(replay.size() == 284 and training.replay_current(), "recorded replay") and ok
+	ok = check(replay.size() == 286 and training.replay_current(), "recorded replay") and ok
 	for i in range(120): training.step(8,16)
 	ok = check(training.checksum() == original and training.training_stats()[1] == 120, "complete replay") and ok
 	ok = check(training.seek_replay(40) and training.takeover_replay(0), "replay takeover") and ok
@@ -422,6 +434,12 @@ func _initialize() -> void:
 	event.physical_keycode = KEY_F1
 	scene._unhandled_key_input(event)
 	ok = check(scene.core.control_styles() == PackedInt32Array([1,0]) and scene.snapshot[0] == 0 and scene.paused and scene.core.loadouts()[1] == 3,"scene style shortcut preserves moveset") and ok
+	event.physical_keycode = KEY_B
+	scene._unhandled_key_input(event)
+	event.physical_keycode = KEY_V
+	scene._unhandled_key_input(event)
+	scene._unhandled_key_input(event)
+	ok = check(scene.core.fighter_profiles() == PackedInt32Array([1,2]) and scene.snapshot[4] == 900 and scene.snapshot[9] == 1100 and scene.paused and scene.core.control_styles()[0] == 1 and scene.core.loadouts()[5] == 12,"scene profile shortcuts preserve styles and loadouts") and ok
 	event.physical_keycode = KEY_H
 	scene._unhandled_key_input(event)
 	ok = check(scene.show_ranges,"collision overlay shortcut") and ok
