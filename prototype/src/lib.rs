@@ -170,3 +170,6 @@ pub mod peer;
 pub mod wire;
 
 pub mod transport;
+
+pub mod replay;
+pub mod training;
