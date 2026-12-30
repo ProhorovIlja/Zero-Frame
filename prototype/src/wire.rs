@@ -4,7 +4,7 @@ const VERSION: u8 = 1;
 const HEADER: usize = 32;
 pub const MAX_INPUTS: usize = 32;
 pub const MAX_DATAGRAM: usize = HEADER + MAX_INPUTS;
-const INPUT_MASK: u8 = crate::LEFT | crate::RIGHT | crate::ATTACK | crate::JUMP | crate::GUARD;
+const INPUT_MASK: u8 = crate::INPUT_MASK;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Packet {
