@@ -1,5 +1,8 @@
 extends Node2D
-# Temporary debug presentation; the Rust extension owns combat state.
+# 3D presentation and retained 2D debug view; Rust owns combat state.
+const Arena3D = preload("res://arena_3d.gd")
+var arena: Node
+var view_3d := true
 var core: Object
 var snapshot := PackedInt32Array()
 var paused := false
@@ -76,6 +79,11 @@ func _ready() -> void:
 			push_error("Could not start private loopback link")
 			get_tree().quit(2)
 			return
+	for arg in OS.get_cmdline_user_args():
+		if arg == "--view=2d": view_3d = false
+	arena = Arena3D.new()
+	add_child(arena)
+	arena.set_enabled(view_3d)
 	snapshot = core.snapshot()
 	queue_redraw()
 
@@ -112,7 +120,17 @@ func advance_frame() -> void:
 	queue_redraw()
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if core == null or direct_link or not event.is_pressed() or event.is_echo(): return
+	if core == null or not event.is_pressed() or event.is_echo(): return
+	if event.physical_keycode == KEY_Z:
+		view_3d = not view_3d
+		arena.set_enabled(view_3d)
+		queue_redraw()
+		return
+	if direct_link:
+		if event.physical_keycode == KEY_H:
+			show_ranges = not show_ranges
+			queue_redraw()
+		return
 	if event.physical_keycode == KEY_R:
 		core.reset()
 		notice = "Match reset"
@@ -214,12 +232,18 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
-	draw_rect(Rect2(0,0,1280,720), Color("#101b2c"))
-	for x in range(80, 1201, 80):
-		draw_line(Vector2(x, 180), Vector2(x, 560), Color("#25384a"), 1)
-	draw_rect(Rect2(70, 560, 1140, 100), Color("#182b38"))
-	draw_line(Vector2(70,560), Vector2(1210,560), Color("#89aab6"), 2)
-	draw_string(font, Vector2(64,42), "ZERO FRAME / COMBAT LAB", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color("#c6d9e3"))
+	if view_3d and is_instance_valid(arena) and snapshot.size() == 12:
+		arena.sync(core)
+		draw_texture_rect(arena.viewport.get_texture(),Rect2(0,0,1280,720),false)
+		draw_rect(Rect2(0,0,1280,160),Color("#101b2c"))
+		draw_rect(Rect2(0,564,1280,156),Color("#101b2c"))
+	else:
+		draw_rect(Rect2(0,0,1280,720), Color("#101b2c"))
+		for x in range(80, 1201, 80):
+			draw_line(Vector2(x, 180), Vector2(x, 560), Color("#25384a"), 1)
+		draw_rect(Rect2(70, 560, 1140, 100), Color("#182b38"))
+		draw_line(Vector2(70,560), Vector2(1210,560), Color("#89aab6"), 2)
+	draw_string(font, Vector2(64,42), "ZERO FRAME / " + ("3D ARENA" if view_3d else "COMBAT LAB"), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color("#c6d9e3"))
 	if snapshot.size() != 12: return
 	var frames: PackedInt32Array = core.frame_data()
 	var buffer: PackedInt32Array = core.input_buffer_status()
@@ -239,7 +263,7 @@ func _draw() -> void:
 		var hp := snapshot[base+2]
 		var profile: PackedInt32Array = core.profile_info(profiles[i])
 		var scale := profile[8]/100.0
-		var pos := Vector2(640+snapshot[base]*0.55,560-snapshot[base+1]*0.85)
+		var pos: Vector2 = arena.project(snapshot[base],snapshot[base+1]) if view_3d else Vector2(640+snapshot[base]*0.55,560-snapshot[base+1]*0.85)
 		var barx := 64 if i == 0 else 746
 		draw_rect(Rect2(barx,68,470,18), Color("#354556"))
 		draw_rect(Rect2(barx,68,470*hp/float(profile[0]),18), COL[i])
@@ -270,7 +294,7 @@ func _draw() -> void:
 		var mb := i*7
 		if motion[mb+1] != 0:
 			draw_string(font,Vector2(barx,210),"%s • %d" % [DASHES[motion[mb+1]],motion[mb+2]],0,-1,18,COL[i])
-			draw_line(pos+Vector2(-motion[mb+3]*45,-26),pos+Vector2(-motion[mb+3]*20,-26),COL[i],3)
+			if not view_3d: draw_line(pos+Vector2(-motion[mb+3]*45,-26),pos+Vector2(-motion[mb+3]*20,-26),COL[i],3)
 		elif show_ranges:
 			draw_string(font,Vector2(barx,210),"VX %d | tap %d/%d | air dash %s" % [motion[mb],motion[mb+4],motion[mb+5],"spent" if motion[mb+6] else "ready"],0,-1,15,COL[i])
 		var gb := i*3
@@ -280,18 +304,19 @@ func _draw() -> void:
 			draw_string(font,Vector2(barx,230),rise_hint,0,-1,15,COL[i])
 		elif ground[gb+1] != 0:
 			draw_string(font,Vector2(barx,230),"Recovery roll",0,-1,15,COL[i])
-		var crouched := crouch[i] != 0
-		var body_height := (54.0 if crouched or frames[i*2+1] == 9 else 80.0)*scale
-		if frames[i*2+1] == 8:
-			draw_rect(Rect2(pos-Vector2(38,20)*scale,Vector2(76,20)*scale),COL[i])
-		else:
-			draw_rect(Rect2(pos-Vector2(14*scale,body_height),Vector2(28*scale,body_height)),COL[i])
-			draw_circle(pos-Vector2(0,body_height+14*scale),14*scale,COL[i])
-			draw_line(pos-Vector2(0,body_height*0.75),pos+Vector2(snapshot[base+4]*24,-body_height*0.6),Color.WHITE,4)
-			if frames[fb] == 6 and frames[i*2+1] == 2:
-				draw_arc(pos-Vector2(0,45),38,0,TAU,32,COL[i],2)
-			if frames[i*2+1] == 12:
-				draw_arc(pos-Vector2(0,45),45,0,TAU,32,COL[i],3)
+		if not view_3d:
+			var crouched := crouch[i] != 0
+			var body_height := (54.0 if crouched or frames[i*2+1] == 9 else 80.0)*scale
+			if frames[i*2+1] == 8:
+				draw_rect(Rect2(pos-Vector2(38,20)*scale,Vector2(76,20)*scale),COL[i])
+			else:
+				draw_rect(Rect2(pos-Vector2(14*scale,body_height),Vector2(28*scale,body_height)),COL[i])
+				draw_circle(pos-Vector2(0,body_height+14*scale),14*scale,COL[i])
+				draw_line(pos-Vector2(0,body_height*0.75),pos+Vector2(snapshot[base+4]*24,-body_height*0.6),Color.WHITE,4)
+				if frames[fb] == 6 and frames[i*2+1] == 2:
+					draw_arc(pos-Vector2(0,45),38,0,TAU,32,COL[i],2)
+				if frames[i*2+1] == 12:
+					draw_arc(pos-Vector2(0,45),45,0,TAU,32,COL[i],3)
 	if show_ranges:
 		# Current authoritative volumes; Y is up in Rust and down in Godot.
 		var boxes: PackedInt32Array = core.collision_boxes()
@@ -300,6 +325,10 @@ func _draw() -> void:
 			var box_color := Color("#b0a7a0") if boxes[j+1] == 2 else (Color("#ffd15c") if is_strike else Color("#78d8c6"))
 			var rect := Rect2(640+boxes[j+2]*0.55,560-boxes[j+5]*0.85,
 				(boxes[j+4]-boxes[j+2])*0.55,(boxes[j+5]-boxes[j+3])*0.85)
+			if view_3d:
+				var upper: Vector2 = arena.project(boxes[j+2],boxes[j+5])
+				var lower: Vector2 = arena.project(boxes[j+4],boxes[j+3])
+				rect = Rect2(upper,lower-upper).abs()
 			draw_rect(rect,Color(box_color,0.12))
 			draw_rect(rect,box_color,false,2.0 if is_strike else 1.0)
 		draw_string(font,Vector2(64,254),"Hurtbox (teal) / Live strike (gold) / Spent (gray)",0,-1,15,Color("#aabdc8"))
@@ -309,8 +338,8 @@ func _draw() -> void:
 	var hold: PackedInt32Array = core.throw_status()
 	if hold[0] >= 0:
 		draw_string(font, Vector2(480,215),"P%d: BREAK THROW (%d ticks)" % [2-hold[0],hold[1]],0,-1,22,Color.WHITE)
-	var controls := "P1 A/D W F/E G S | P2 arrows K/J L | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
-	if direct_link: controls = "A/D W F/E G S or pad | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
+	var controls := "Z view | P1 A/D W F/E G S | P2 arrows K/J L | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
+	if direct_link: controls = "Z view | A/D W F/E G S or pad | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
 	draw_string(font,Vector2(64,588),"D,DF,F+Heavy or F,D,DF+Heavy: forward | D,DB,B+Light or hold B/DB 30f, F+Light: back",0,-1,16,Color("#aabdc8"))
 	var style_hint := "Modern: Q / U / pad LB = forward special; back + Special = back special (80% damage)"
 	if not direct_link and not latency_lab: style_hint += " | F1/F4 style | B/V profile + reset"
@@ -334,7 +363,7 @@ func _draw() -> void:
 			replay_status = "%s %d/%d" % ["REPLAY" if info[0] == 1 else "TAKEOVER P%d" % (info[3]+1),info[1],info[2]]
 		var dummy: String = ["idle","record","loop"][info[5]]
 		mode_text = "%s | dummy %s %d/%d | T: latency" % [replay_status,dummy,info[7],info[6]]
-		draw_string(font,Vector2(64,704),"F2 record dummy  F3 loop  F5 save  F6 replay  F7/F8 take over  F9 load  ,/. seek  N step  H collision boxes",0,-1,15,Color("#aabdc8"))
+		draw_string(font,Vector2(64,704),"F2 record dummy  F3 loop  F5 save  F6 replay  F7/F8 take over  F9 load  ,/. seek  N step  H boxes  Z 2D/3D",0,-1,15,Color("#aabdc8"))
 		draw_string(font,Vector2(64,174),notice,0,-1,16,Color("#c6d9e3"))
 	draw_string(font,Vector2(64,150),mode_text,0,-1,17,Color("#aabdc8"))
 	if paused or snapshot[1] == 0 or snapshot[4] == 0 or snapshot[9] == 0:
