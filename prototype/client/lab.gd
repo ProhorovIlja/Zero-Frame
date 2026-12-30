@@ -12,8 +12,9 @@ var selected_slot := 0
 const SLOT_NAMES := ["Light","Heavy","Low","Sweep","Ground"]
 const ReplayStore = preload("res://replay_store.gd")
 const PHASES := ["idle","startup","active","recovery","hitstun","blockstun","parried","grabbed","knockdown","wakeup","throw recovery","throw break","escape startup","escape recovery","escape recoil"]
-const MOVES := ["—","light","overhead","low","parry","throw","dodge","sweep","ground strike"]
+const MOVES := ["—","light","overhead","low","parry","throw","dodge","sweep","ground strike","arc drive","return kick"]
 const RESULTS := ["—","hit","blocked","parried","parry success","grab pending","throw hit","throw broken","dodged","dodge success","ground hit","escape start","escape success","escape blocked","escape whiff","escape interrupted","escape recoil"]
+const COMMAND_STAGES := ["—","D","DF","DB","F","B"]
 const DASHES := ["—","forward dash","backdash","air dash"]
 const COL := [Color("#61d9cb"), Color("#f19276")]
 const KEYMAP := [[KEY_A, KEY_D, KEY_F, KEY_W, KEY_G, KEY_E, KEY_S], [KEY_LEFT, KEY_RIGHT, KEY_K, KEY_UP, KEY_L, KEY_J, KEY_DOWN]]
@@ -172,6 +173,7 @@ func _draw() -> void:
 	var escape: PackedInt32Array = core.escape_status()
 	var crouch: PackedInt32Array = core.crouch_status()
 	var windows: PackedInt32Array = core.strike_window()
+	var commands: PackedInt32Array = core.command_status()
 	for i in range(2):
 		var base := 2 + i * 5
 		var hp := snapshot[base+2]
@@ -193,6 +195,8 @@ func _draw() -> void:
 		if show_ranges and windows[i*3] > 0:
 			var contact := "none" if windows[i*3+2] == 0 else str(windows[i*3+2])
 			draw_string(font,Vector2(barx,174),"Active %d–%d | contact %s" % [windows[i*3],windows[i*3+1],contact],0,-1,15,COL[i])
+		if show_ranges and commands[i*3] > 0:
+			draw_string(font,Vector2(barx,273),"Motion %s | %d ticks left" % [COMMAND_STAGES[commands[i*3]],commands[i*3+1]],0,-1,15,COL[i])
 		var mb := i*7
 		if motion[mb+1] != 0:
 			draw_string(font,Vector2(barx,210),"%s • %d" % [DASHES[motion[mb+1]],motion[mb+2]],0,-1,18,COL[i])
@@ -237,6 +241,7 @@ func _draw() -> void:
 		draw_string(font, Vector2(480,215),"P%d: BREAK THROW (%d ticks)" % [2-hold[0],hold[1]],0,-1,22,Color.WHITE)
 	var controls := "P1 A/D W F/E G S | P2 arrows K/J L | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
 	if direct_link: controls = "A/D W F/E G S or pad | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
+	draw_string(font,Vector2(64,610),"D, DF, F+Heavy: Arc drive   |   D, DB, B+Light: Return kick (relative to facing)",0,-1,16,Color("#aabdc8"))
 	if not direct_link and not latency_lab:
 		var ids: PackedInt32Array = core.loadouts()
 		draw_string(font,Vector2(64,634),"Slot %s: P1 %s / P2 %s | F12 select slot • F10/F11 change + reset" % [SLOT_NAMES[selected_slot],core.strike_name(ids[selected_slot]),core.strike_name(ids[5+selected_slot])],0,-1,16,Color("#aabdc8"))
