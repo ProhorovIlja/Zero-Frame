@@ -31,7 +31,7 @@ impl IRefCounted for CombatBridge {
 impl CombatBridge {
     #[func]
     fn step(&mut self, p1: i64, p2: i64) -> bool {
-        if !(0..=31).contains(&p1) || !(0..=31).contains(&p2) { return false; }
+        if !(0..=i64::from(zero_frame_core::INPUT_MASK)).contains(&p1) || !(0..=i64::from(zero_frame_core::INPUT_MASK)).contains(&p2) { return false; }
         match &mut self.mode {
             Mode::Local(s) => s.step([p1 as u8,p2 as u8]).is_ok(),
             Mode::Simulated(l) => l.step(p1 as u8,p2 as u8).is_ok(),
@@ -107,14 +107,20 @@ impl CombatBridge {
             _=>PackedInt64Array::new(),
         }
     }
-    // Per fighter: actual last input mask and attack phase (idle/startup/active/recovery).
+    // First four: input/phase for both fighters. Then each fighter's move, stun
+    // left, last result, received combo hits/damage, reach, active age, total.
     #[func]
     fn frame_data(&self) -> PackedInt32Array {
         let state=self.mode.state();
-        let mut data=[0i32;4];
+        let mut data=[0i32;20];
         for (i,f) in state.fighters.iter().enumerate() {
             data[i*2]=i32::from(f.previous);
-            data[i*2+1]=match f.age { 0=>0,1..=3=>1,4=>2,_=>3 };
+            data[i*2+1]=i32::from(zero_frame_core::combat::phase(f.action,f.age,f.stun,f.stun_left));
+            let base=4+i*8;
+            let move_data=f.action.data();
+            data[base..base+8].copy_from_slice(&[f.action as i32,i32::from(f.stun_left),f.result as i32,
+                i32::from(f.combo_hits),i32::from(f.combo_damage),move_data.map_or(0,|d|d.range as i32),
+                move_data.map_or(0,|d|i32::from(d.active)),i32::from(f.action.total())]);
         }
         PackedInt32Array::from(data.as_slice())
     }
