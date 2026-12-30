@@ -10,6 +10,8 @@ var viewport: SubViewport
 var world: Node3D
 var camera: Camera3D
 var rigs: Array[Node3D] = []
+var armor_materials: Array[Array] = []
+var applied_appearance := PackedInt32Array([-1,-1])
 var joints: Array[Dictionary] = []
 var shadow_discs: Array[MeshInstance3D] = []
 var last_tick := -1
@@ -140,6 +142,7 @@ func build_fighter(player: int) -> void:
 	var shell := material(Color("#23343e"),0.55)
 	var joint_mat := material(Color("#111c23"),0.18)
 	var face := material(COLORS[player].lightened(0.28),0.15,0.8)
+	armor_materials.append([primary,shell,face])
 	var root := pivot(world,"Fighter%d" % (player+1),Vector3.ZERO)
 	var rig := pivot(root,"Pelvis",Vector3(0,0.66,0))
 	var torso := pivot(rig,"Torso",Vector3.ZERO)
@@ -200,17 +203,33 @@ func set_enabled(value: bool) -> void:
 func set_fx_enabled(value: bool) -> void:
 	effects.set_enabled(value)
 
+func apply_appearance(core: Object,player: int,id: int) -> void:
+	if applied_appearance[player] == id: return
+	var colors: PackedInt32Array = core.appearance_colors(id)
+	if colors.size() != 3: return
+	var primary := Color.hex((colors[0]<<8)|255)
+	var shell := Color.hex((colors[1]<<8)|255)
+	var visor := primary.lightened(0.28) if colors[2] == 0 else Color.hex((colors[2]<<8)|255)
+	var mats := armor_materials[player]
+	mats[0].albedo_color = primary
+	mats[1].albedo_color = shell
+	mats[2].albedo_color = visor
+	mats[2].emission = visor
+	applied_appearance[player] = id
+
 func sync(core: Object) -> void:
 	var snap: PackedInt32Array = core.snapshot()
 	var frames: PackedInt32Array = core.frame_data()
 	var motion: PackedInt32Array = core.movement_data()
 	var crouch: PackedInt32Array = core.crouch_status()
 	var profiles: PackedInt32Array = core.fighter_profiles()
+	var appearances: PackedInt32Array = core.fighter_appearances()
 	last_tick = snap[0]
 	# Widen the shot vertically when a fighter jumps; the HUD remains fixed.
 	var top := maxf(snap[3],snap[8])*Y_UNIT+1.65
 	update_camera(snap[2]*X_UNIT,snap[7]*X_UNIT,top)
 	for i in range(2):
+		apply_appearance(core,i,appearances[i])
 		var base := 2+i*5
 		var fb := 4+i*8
 		var profile: PackedInt32Array = core.profile_info(profiles[i])
