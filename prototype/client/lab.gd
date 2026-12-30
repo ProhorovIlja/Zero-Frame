@@ -12,6 +12,7 @@ const ReplayStore = preload("res://replay_store.gd")
 const PHASES := ["idle","startup","active","recovery","hitstun","blockstun","parried","grabbed","knockdown","wakeup","throw recovery","throw break"]
 const MOVES := ["—","light","overhead","low","parry","throw","dodge"]
 const RESULTS := ["—","hit","blocked","parried","parry success","grab pending","throw hit","throw broken","dodged","dodge success"]
+const DASHES := ["—","forward dash","backdash","air dash"]
 const COL := [Color("#61d9cb"), Color("#f19276")]
 const KEYMAP := [[KEY_A, KEY_D, KEY_F, KEY_W, KEY_G, KEY_E, KEY_S], [KEY_LEFT, KEY_RIGHT, KEY_K, KEY_UP, KEY_L, KEY_J, KEY_DOWN]]
 const BUTTONS := [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_X, JOY_BUTTON_A, JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_Y, JOY_BUTTON_B]
@@ -133,6 +134,7 @@ func _draw() -> void:
 	if snapshot.size() != 12: return
 	var frames: PackedInt32Array = core.frame_data()
 	var buffer: PackedInt32Array = core.input_buffer_status()
+	var motion: PackedInt32Array = core.movement_data()
 	for i in range(2):
 		var base := 2 + i * 5
 		var hp := snapshot[base+2]
@@ -145,6 +147,12 @@ func _draw() -> void:
 		draw_string(font,Vector2(barx,131),"Stun %d | last %s | received combo %d/%d | input %03d" % [frames[fb+1],RESULTS[frames[fb+2]],frames[fb+3],frames[fb+4],frames[i*2]],0,-1,14,COL[i])
 		if show_ranges and buffer[1+i*2] != 0:
 			draw_string(font,Vector2(barx,193),"Buffered: %s (%d)" % [MOVES[buffer[1+i*2]],buffer[2+i*2]],0,-1,15,COL[i])
+		var mb := i*7
+		if motion[mb+1] != 0:
+			draw_string(font,Vector2(barx,210),"%s • %d" % [DASHES[motion[mb+1]],motion[mb+2]],0,-1,18,COL[i])
+			draw_line(pos+Vector2(-motion[mb+3]*45,-26),pos+Vector2(-motion[mb+3]*20,-26),COL[i],3)
+		elif show_ranges:
+			draw_string(font,Vector2(barx,210),"VX %d | tap %d/%d | air dash %s" % [motion[mb],motion[mb+4],motion[mb+5],"spent" if motion[mb+6] else "ready"],0,-1,15,COL[i])
 		var crouched := (frames[i*2] & 64) != 0 and snapshot[base+1] == 0
 		var body_height := 54.0 if crouched or frames[i*2+1] == 9 else 80.0
 		if frames[i*2+1] == 8:
@@ -169,8 +177,8 @@ func _draw() -> void:
 	var hold: PackedInt32Array = core.throw_status()
 	if hold[0] >= 0:
 		draw_string(font, Vector2(480,215),"P%d: BREAK THROW (%d ticks)" % [2-hold[0],hold[1]],0,-1,22,Color.WHITE)
-	var controls := "P1 A/D W F/E G S | P2 arrows K/J L | Guard + Light: parry • Heavy: throw/break • Jump: dodge"
-	if direct_link: controls = "A/D W F/E G S or pad | Guard + Light: parry • Heavy: throw/break • Jump: dodge"
+	var controls := "P1 A/D W F/E G S | P2 arrows K/J L | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
+	if direct_link: controls = "A/D W F/E G S or pad | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
 	draw_string(font,Vector2(64,681),controls,0,-1,17,Color("#aabdc8"))
 	var stats: PackedInt64Array = core.rollback_stats()
 	var mode_text := "LOCAL • T: simulated latency (resets)"
