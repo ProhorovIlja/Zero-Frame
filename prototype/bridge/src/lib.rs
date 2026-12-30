@@ -151,6 +151,18 @@ impl CombatBridge {
         PackedInt32Array::from(data.as_slice())
     }
 
+    // Per fighter: one-charge resource, currently eligible, queued during stop.
+    #[func]
+    fn escape_status(&self) -> PackedInt32Array {
+        let state=self.mode.state();
+        let mut data=[0i32;6];
+        let live=state.remaining>0 && state.fighters.iter().all(|f| f.health>0);
+        for (i,f) in state.fighters.iter().enumerate() {
+            data[i*3..i*3+3].copy_from_slice(&[i32::from(f.escape_available),i32::from(live && f.escape_ready()),i32::from(f.escape_queued)]);
+        }
+        PackedInt32Array::from(data.as_slice())
+    }
+
     // Per fighter: ground hit consumed, recovery roll direction, early rise available.
     #[func]
     fn ground_status(&self) -> PackedInt32Array {
