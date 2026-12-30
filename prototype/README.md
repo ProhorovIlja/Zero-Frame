@@ -165,7 +165,7 @@ implementation does not include GGRS code.
 ## Confirmed checksums, pacing and timeout (control protocol v2)
 
 The control datagram is now 64 bytes, incompatible with v1. The input datagram
-layout is unchanged but input version is now 2. Current rules revision is 14. Clients must run the same build.
+layout is unchanged but input version is now 2. Current rules revision is 15. Clients must run the same build.
 Every 8 confirmed simulation frames, the endpoint records a diagnostic checksum
 of the state at that boundary, never the predicted state. A stop-and-wait
 exchange repeats each checkpoint until the other client reports verification;
@@ -232,7 +232,7 @@ and current attack phase, stun, result and latest received combo; no measured
 frame advantage or animation-driven per-limb hitboxes are implemented yet. H shows
 the actual current integer strike and hurt volumes. Special eligibility rules still apply.
 
-Replay format `ZFRP` v4, combat revision 13: a fixed little-endian 44-byte header
+Replay format `ZFRP` v4, combat revision 14: a fixed little-endian 44-byte header
 (including fourteen strike IDs and two control style IDs) and two input bytes per frame, capped at 11,924 bytes. Length, magic/version,
 input masks, no frames after round end, trace and final diagnostic checksums are
 validated before replacing live state. The file contains no executable scripts,
@@ -291,8 +291,8 @@ damage received during the latest hit sequence, retained until the next hit
 sequence or reset. No general offensive meter, chip, air combos, character progression or final balance are implemented by this stage.
 
 Input bits 5 and 6 represent heavy and crouch. Bit 7 represents Special in
-Modern only, rejected in Classic by style-aware peer/replay/training checks. Canonical state serialization is v13; replay combat
-revision is 13 and transport rules revision is 14. Previous combat replays and
+Modern only, rejected in Classic by style-aware peer/replay/training checks. Canonical state serialization is v14; replay combat
+revision is 14 and transport rules revision is 15. Previous combat replays and
 previous build handshakes are rejected rather than silently misinterpreted.
 The replay header contains both loadouts and control styles; the UDP packet layout remains unchanged (input version 2).
 
@@ -362,7 +362,7 @@ not a motion-input parser, option-select system or finalized accessibility
 policy.
 
 Freeze, buffered move, remaining lifetime and cancel eligibility are in
-canonical state v13. The native bridge exposes input_buffer_status() with
+canonical state v14. The native bridge exposes input_buffer_status() with
 [stop, P1 move, P1 lifetime, P2 move, P2 lifetime]; the debug HUD shows
 impact stop and, when H diagnostics are enabled, queued strikes.
 
@@ -449,12 +449,12 @@ does not advance or initiate recovery. Round termination cancels further
 roll movement. There is no ground relaunch, repeated ground hit or invulnerability after
 wakeup. Overall infinite-combo safety and final balance remain unproven.
 
-The ground-hit cap and roll direction are part of canonical state v13.
+The ground-hit cap and roll direction are part of canonical state v14.
 The native bridge ground_status() returns three integers for each fighter:
 ground hit consumed, recovery roll direction, early rise available.
 The HUD shows recovery prompts and the ground-hit limit. Input bits and
-packet layouts are unchanged, but replay combat revision 13 and transport
-rules revision 14 reject old versions.
+packet layouts are unchanged, but replay combat revision 14 and transport
+rules revision 15 reject old versions.
 
 Research references: [Fighting Game Glossary: Knockdown](https://glossary.infil.net/?t=Knockdown),
 [Quick Rise](https://glossary.infil.net/?t=Quick+Rise),
@@ -502,11 +502,11 @@ introduced by the pulse. The resource does not remove previously taken
 damage; success is an escape attempt, not guaranteed safety. No claim is made
 that all possible future combo loops are eliminated.
 
-Charge and pending input are serialized in canonical state v13 along with
+Charge and pending input are serialized in canonical state v14 along with
 startup/recovery/recoil and outcomes. Native escape_status() exposes three
 integers per fighter: charge available, currently eligible, queued in hitstop.
 Godot shows charge/ready/queued/spent and escape phase. The input layout is
-unchanged; replay combat revision 13 and transport rules revision 14 reject
+unchanged; replay combat revision 14 and transport rules revision 15 reject
 previous versions. All timings, availability and risk values are provisional.
 
 Research: [Fighting Game Glossary: Burst](https://glossary.infil.net/?t=Burst),
@@ -557,12 +557,12 @@ a live round advances, never in replay, latency or direct network mode.
 Reset and latency-mode transitions preserve the selected pair. Saved replays
 restore the recorded pair and interactive takeover retains it.
 
-Canonical state v13 includes all seven stable IDs for both fighters. Replay
+Canonical state v14 includes all seven stable IDs for both fighters. Replay
 format v4 stores them at bytes 28–41 in P1-then-P2 slot order, following the
 existing magic/format/revision/count/final-hash/trace-hash prefix. Malformed
 IDs, wrong slots, changed valid IDs inconsistent with the final state checksum,
 and old versions are rejected. Control protocol layout is unchanged;
-rules revision 14 and initial-state checksum bind both agreed loadouts.
+rules revision 15 and initial-state checksum bind both agreed loadouts.
 Private peers must configure the same pair out of band before connection;
 there is no negotiation, server validation, matchmaking or ranked set lock yet.
 Replay hashes are diagnostic, not authentication.
@@ -591,7 +591,7 @@ facing lock, animation-driven geometry, multihit, or final character anatomy.
 
 Crouch pose updates on unfrozen simulation ticks, including committed low and
 sweep attacks; the explicit pose bit is frozen through hitstop and serialized
-in canonical v13. Low strikes still require a grounded target; ground strikes
+in canonical v14. Low strikes still require a grounded target; ground strikes
 still require the old and current downed state and one-hit cap. Dodge, parry,
 guard, wakeup, throw and combo-escape priorities are unchanged. Throws,
 escape pulses and body push remain separate existing center-distance rules.
@@ -605,8 +605,8 @@ The overlay shows the *current* post-resolution state, not the pre-contact
 snapshot; a trade can clear the attack volume immediately. Hurtboxes alone
 do not imply vulnerability. There is no separate eligibility/pushbox display.
 
-Replay format v4 with combat revision 13; wire layouts unchanged with
-rules revision 14; previous versions are deliberately rejected. Geometry and
+Replay format v4 with combat revision 14; wire layouts unchanged with
+rules revision 15; previous versions are deliberately rejected. Geometry and
 pose behavior remain provisional. Research: [Ikemen GO collision triggers](https://github.com/ikemen-engine/Ikemen-GO/wiki/Triggers-%28new%29)
 and [collision configuration](https://github.com/ikemen-engine/Ikemen-GO/wiki/State-controllers-%28changed%29).
 Only generic design concepts were used; no source or assets copied.
@@ -626,7 +626,7 @@ contact (hit, block, parry, dodge, ground hit) consumes the swing for this
 opponent, even if an active rectangle remains. A purely ineligible target
 (e.g. airborne against low, protected wakeup) does not consume it. Contact
 age is zero until contact, assigned from the immutable snapshot before either
-fighter's effects, serialized in canonical state v13 and cleared with a new
+fighter's effects, serialized in canonical state v14 and cleared with a new
 action or interrupted action. Hitstop freezes ages; it never duplicates damage.
 Light hit-confirm cancellation (including motion strikes) uses the actual contact age through +2, not
 the first declared active age. No true multihit attacks or damage changes.
@@ -634,8 +634,8 @@ the first declared active age. No true multihit attacks or damage changes.
 H displays actual active windows and first resolved contact age. A gray
 rectangle is an authored active volume that cannot hit again; gold does not
 guarantee eligibility. Recovery removes the rectangle. Replays use format v4
-and combat revision 13; input lengths remain unchanged, rules
-revision 14 rejects old builds. Test-only network mode "late" deliberately
+and combat revision 14; input lengths remain unchanged, rules
+revision 15 rejects old builds. Test-only network mode "late" deliberately
 exercises a second-frame Long straight hit and its spent final frame.
 
 Research: [Fighting Game Glossary: Active](https://glossary.infil.net/?t=Active)
@@ -674,14 +674,14 @@ hitstop. No pre-hit or block-confirm cancel. Command strikes have normal
 single-contact geometry, no projectile, invulnerability or auto movement
 beyond existing steering.
 
-Motion state Stage/remaining/facing is serialized in canonical state v13.
+Motion stage/remaining/facing and alternate command history are serialized in canonical state v14.
 command_status() exposes both fighters' partial history; H shows it.
 IDs 10/11 are the default equipped forward/back special strikes; IDs 12/13 are compatible alternatives.
-Replay format v4 header includes both control styles, combat revision 13 and transport
-rules revision 14 reject incompatible builds; raw input trace reconstructs
+Replay format v4 header includes both control styles, combat revision 14 and transport
+rules revision 15 reject incompatible builds; raw input trace reconstructs
 motion progress and commands. The manual "commands" two-client test
 explicitly executes one move per fighter, comparing both to the offline
-reference. Charge/DP paths, dynamic catalog expansion, accessibility tuning and final balance remain future work.
+reference. Dynamic catalog expansion, accessibility tuning and final balance remain future work.
 
 Research: [Ikemen GO command syntax](https://github.com/ikemen-engine/Ikemen-GO/wiki/Character-features)
 and [command buffer documentation](https://github.com/ikemen-engine/Ikemen-GO/wiki/Lua).
@@ -718,14 +718,14 @@ and provenance. Reset, latency changes, playback and takeover preserve
 configuration. A dummy clip containing Special is rejected when looping
 under Classic. Direct and simulated modes reject changing style.
 
-Canonical v13 binds both styles and active/buffered provenance. ZFRP v4
+Canonical v14 binds both styles and active/buffered provenance. ZFRP v4
 stores style IDs at bytes 42–43 (0 Classic, 1 Modern), with fourteen
 loadout IDs preceding them. Invalid IDs and style-incompatible inputs are
 rejected; hashes diagnose tampering rather than authenticate it. UDP
 input packet version 2 accepts all raw byte values at framing level,
 with per-sender style validation at endpoint preflight (including future
 inputs) and peer advance/receive. Control packet layout unchanged,
-rules revision 14 and initial-state checksum reject mismatched styles
+rules revision 15 and initial-state checksum reject mismatched styles
 and older builds. No network mode switch or secure ranked negotiation.
 
 Research: [official control-type guide](https://game.capcom.com/manual/SF6/en/ps5/page/2/3)
@@ -736,3 +736,44 @@ the percentage and shortcut layout are provisional Zero Frame choices.
 The seven-slot catalog is fixed and versioned, not downloadable move code.
 The `specials` two-client test uses Modern Drive palm versus manual Classic Turning heel.
 Research: [Ikemen GO](https://github.com/ikemen-engine/Ikemen-GO) common configuration and move-list conventions informed the original design; no external source or assets copied.
+
+
+## Alternate manual commands (experimental)
+
+The forward slot also accepts exact F, D, DF + fresh Heavy (DP motion).
+The immediately preceding exact F sample arms D on the same facing, then
+the ordinary inclusive 14-tick window begins on D. Holding D or DF is
+allowed within the window; DF + Heavy completes the alternate. Without
+the forward lead, DF + Heavy is not a special. The original quarter-circle
+command remains available, including after a forward lead.
+
+The back slot also accepts exact B or DB held for 30 consecutive session
+ticks (0.5 seconds at 60 Hz), then immediate F + fresh Light. Switching
+between B and DB during the hold preserves charge; all other directions
+or buttons break it. Charge saturates at 30, does not transfer across a
+side switch, and has no neutral grace or release buffer. A held attack,
+ambiguous chord, jump, guard or airborne state cannot complete either
+alternate. New actions and new stun clear history; like ordinary motion
+parsing, charge and DP can be sampled during impact stop or recovery.
+A completed move enters the existing strike buffer, which freezes during
+impact stop. These are additional manual routes to the same equipped
+strikes, not new attacks, invulnerable reversals, or projectiles.
+
+Both control styles accept these exact paths at full damage. Modern
+shortcut behavior is unchanged. For example, Drive palm deals 82 and
+Turning heel 125 base damage when performed via either manual path.
+The bridge alternate_command_status() exposes DP candidate, charge progress
+and threshold per fighter; H shows this alongside motion stage and timing.
+The temporary lab control legend lists both paths. Canonical encoding v14
+includes every partial-history field (seven bytes per fighter). ZFRP v4
+combat revision 14 and transport rules revision 15 reject older builds;
+44-byte replay header and network packet lengths remain unchanged.
+The manual two-client "alternates" scenario exercises DP Drive palm and
+charged Turning heel in independent processes.
+
+Research: [Ikemen GO command definitions](https://github.com/ikemen-engine/ikemen-go/wiki/Character-features)
+and [DP motion glossary](https://glossary.infil.net/?t=DP+Motion).
+Original implementation; no external source or content imported.
+The strict input timing, charge duration and alternate routes are
+provisional game-design choices, not final balance or character-specific
+command mapping.
