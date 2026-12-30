@@ -53,6 +53,18 @@ func _ready() -> void:
 			get_tree().quit(2)
 			return
 	for arg in OS.get_cmdline_user_args():
+		if not arg.begins_with("--profiles="): continue
+		var fields := arg.trim_prefix("--profiles=").split(",")
+		var names := ["balanced","agile","power"]
+		if fields.size() != 2 or fields[0] not in names or fields[1] not in names:
+			push_error("Expected two profile names, e.g. --profiles=agile,power")
+			get_tree().quit(2)
+			return
+		if not core.configure_profiles(PackedInt32Array([names.find(fields[0]),names.find(fields[1])])):
+			push_error("Profile pair rejected")
+			get_tree().quit(2)
+			return
+	for arg in OS.get_cmdline_user_args():
 		if not arg.begins_with("--net="): continue
 		var fields := arg.trim_prefix("--net=").split(",")
 		if fields.size() != 4 or not fields[0].is_valid_int() or not fields[1].is_valid_int() or not fields[2].is_valid_int() or not fields[3].is_valid_int():
@@ -167,6 +179,19 @@ func _unhandled_key_input(event: InputEvent) -> void:
 						paused = true
 						simulation_error = false
 					else: notice = "Control style rejected"
+			KEY_B, KEY_V:
+				if info[0] != 0:
+					notice = "Exit playback (R) before changing profiles"
+				else:
+					var player := 0 if event.physical_keycode == KEY_B else 1
+					var profiles: PackedInt32Array = core.fighter_profiles()
+					profiles[player] = (profiles[player]+1) % 3
+					core.reset()
+					if core.configure_profiles(profiles):
+						notice = "P%d %s selected — new round" % [player+1,core.profile_name(profiles[player])]
+						paused = true
+						simulation_error = false
+					else: notice = "Profile change rejected"
 			KEY_F12:
 				selected_slot = (selected_slot + 1) % SLOT_NAMES.size()
 			KEY_F10, KEY_F11:
@@ -208,13 +233,16 @@ func _draw() -> void:
 	var styles: PackedInt32Array = core.control_styles()
 	var execution: PackedInt32Array = core.execution_status()
 	var selected_ids: PackedInt32Array = core.loadouts()
+	var profiles: PackedInt32Array = core.fighter_profiles()
 	for i in range(2):
 		var base := 2 + i * 5
 		var hp := snapshot[base+2]
+		var profile: PackedInt32Array = core.profile_info(profiles[i])
+		var scale := profile[8]/100.0
 		var pos := Vector2(640+snapshot[base]*0.55,560-snapshot[base+1]*0.85)
 		var barx := 64 if i == 0 else 746
 		draw_rect(Rect2(barx,68,470,18), Color("#354556"))
-		draw_rect(Rect2(barx,68,470*hp/1000.0,18), COL[i])
+		draw_rect(Rect2(barx,68,470*hp/float(profile[0]),18), COL[i])
 		var eb := i*3
 		var charge := "spent" if escape[eb] == 0 else ("queued" if escape[eb+2] != 0 else ("ready — Guard+Jump" if escape[eb+1] != 0 else "charged"))
 		draw_string(font,Vector2(barx+240,61),"Escape: %s" % charge,0,-1,15,COL[i])
@@ -223,8 +251,8 @@ func _draw() -> void:
 		var move_id: int = core.active_move_id(i)
 		if move_id >= 0: move_name = core.strike_name(move_id)
 		if execution[i*2] != 0: move_name += " (shortcut)"
-		draw_string(font,Vector2(barx,61),"Modern" if styles[i] else "Classic",0,-1,15,COL[i])
-		draw_string(font,Vector2(barx,110),"P%d HP %d | %s %d | %s" % [i+1,hp,PHASES[frames[i*2+1]],snapshot[base+3],move_name],0,-1,18,COL[i])
+		draw_string(font,Vector2(barx,61),("%s / %s" % [core.profile_name(profiles[i]),"Modern" if styles[i] else "Classic"]),0,-1,15,COL[i])
+		draw_string(font,Vector2(barx,110),"P%d HP %d/%d | %s %d | %s" % [i+1,hp,profile[0],PHASES[frames[i*2+1]],snapshot[base+3],move_name],0,-1,18,COL[i])
 		draw_string(font,Vector2(barx,131),"Stun %d | last %s | received combo %d/%d | input %03d" % [frames[fb+1],RESULTS[frames[fb+2]],frames[fb+3],frames[fb+4],frames[i*2]],0,-1,14,COL[i])
 		if show_ranges and buffer[1+i*2] != 0:
 			draw_string(font,Vector2(barx,193),"Buffered: %s (%d)" % [MOVES[buffer[1+i*2]],buffer[2+i*2]],0,-1,15,COL[i])
@@ -253,12 +281,12 @@ func _draw() -> void:
 		elif ground[gb+1] != 0:
 			draw_string(font,Vector2(barx,230),"Recovery roll",0,-1,15,COL[i])
 		var crouched := crouch[i] != 0
-		var body_height := 54.0 if crouched or frames[i*2+1] == 9 else 80.0
+		var body_height := (54.0 if crouched or frames[i*2+1] == 9 else 80.0)*scale
 		if frames[i*2+1] == 8:
-			draw_rect(Rect2(pos-Vector2(38,20),Vector2(76,20)),COL[i])
+			draw_rect(Rect2(pos-Vector2(38,20)*scale,Vector2(76,20)*scale),COL[i])
 		else:
-			draw_rect(Rect2(pos-Vector2(14,body_height),Vector2(28,body_height)),COL[i])
-			draw_circle(pos-Vector2(0,body_height+14),14,COL[i])
+			draw_rect(Rect2(pos-Vector2(14*scale,body_height),Vector2(28*scale,body_height)),COL[i])
+			draw_circle(pos-Vector2(0,body_height+14*scale),14*scale,COL[i])
 			draw_line(pos-Vector2(0,body_height*0.75),pos+Vector2(snapshot[base+4]*24,-body_height*0.6),Color.WHITE,4)
 			if frames[fb] == 6 and frames[i*2+1] == 2:
 				draw_arc(pos-Vector2(0,45),38,0,TAU,32,COL[i],2)
@@ -285,7 +313,7 @@ func _draw() -> void:
 	if direct_link: controls = "A/D W F/E G S or pad | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
 	draw_string(font,Vector2(64,588),"D,DF,F+Heavy or F,D,DF+Heavy: forward | D,DB,B+Light or hold B/DB 30f, F+Light: back",0,-1,16,Color("#aabdc8"))
 	var style_hint := "Modern: Q / U / pad LB = forward special; back + Special = back special (80% damage)"
-	if not direct_link and not latency_lab: style_hint += " | F1/F4 switch style + reset"
+	if not direct_link and not latency_lab: style_hint += " | F1/F4 style | B/V profile + reset"
 	draw_string(font,Vector2(64,610),style_hint,0,-1,15,Color("#aabdc8"))
 	if not direct_link and not latency_lab:
 		var ids := selected_ids
