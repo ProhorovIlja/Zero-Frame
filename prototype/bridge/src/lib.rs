@@ -155,6 +155,26 @@ impl CombatBridge {
         PackedInt32Array::from(data.as_slice())
     }
 
+    // Records: player, kind (0 hurt, 1 strike), left, bottom, right, top.
+    // These are current simulation volumes, not a historical contact trace.
+    #[func]
+    fn collision_boxes(&self) -> PackedInt32Array {
+        use zero_frame_core::geometry::{hurtboxes,strikebox};
+        let state=self.mode.state();
+        let mut boxes=Vec::with_capacity(48);
+        for (i,f) in state.fighters.iter().enumerate() {
+            for (kind,r) in hurtboxes(f).map(|r|(0,r)).chain(strikebox(f).map(|r|(1,r))) {
+                boxes.extend([i as i32,kind,r.left,r.bottom,r.right,r.top]);
+            }
+        }
+        PackedInt32Array::from(boxes.as_slice())
+    }
+
+    #[func]
+    fn crouch_status(&self) -> PackedInt32Array {
+        PackedInt32Array::from(self.mode.state().fighters.map(|f|i32::from(f.crouched)).as_slice())
+    }
+
     // Shared impact freeze and each fighter's pending strike and lifetime.
     #[func]
     fn input_buffer_status(&self) -> PackedInt32Array {
