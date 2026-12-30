@@ -83,6 +83,13 @@ func _ready() -> void:
 			get_tree().quit(2)
 			return
 	for arg in OS.get_cmdline_user_args():
+		if not arg.begins_with("--set="): continue
+		var value := arg.trim_prefix("--set=")
+		if value not in ["3","5"] or not core.start_set(int(value)):
+			push_error("Expected one --set=3 or --set=5 (local only)")
+			get_tree().quit(2)
+			return
+	for arg in OS.get_cmdline_user_args():
 		if not arg.begins_with("--net="): continue
 		var fields := arg.trim_prefix("--net=").split(",")
 		if fields.size() != 4 or not fields[0].is_valid_int() or not fields[1].is_valid_int() or not fields[2].is_valid_int() or not fields[3].is_valid_int():
@@ -153,6 +160,34 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			show_ranges = not show_ranges
 			queue_redraw()
 		return
+	var set_info: PackedInt64Array = core.set_status()
+	if not latency_lab and event.physical_keycode in [KEY_P,KEY_O]:
+		if set_info[0] != 0:
+			core.stop_set()
+			notice = "Set ended — local training"
+		else:
+			core.reset()
+			var length := 3 if event.physical_keycode == KEY_P else 5
+			notice = "Best of %d started" % length if core.start_set(length) else "Set unavailable"
+		simulation_error = false
+		paused = false
+		snapshot = core.snapshot()
+		queue_redraw()
+		return
+	if set_info[0] != 0:
+		if event.physical_keycode == KEY_ENTER:
+			if core.advance_set_round():
+				notice = "Next round"
+				paused = false
+				snapshot = core.snapshot()
+			else:
+				notice = "Finish this round first (R restarts the set)"
+			queue_redraw()
+			return
+		if event.physical_keycode not in [KEY_R,KEY_ESCAPE,KEY_N,KEY_H,KEY_F5]:
+			notice = "Set configuration locked — P/O exits to training"
+			queue_redraw()
+			return
 	if event.physical_keycode == KEY_R:
 		core.reset()
 		notice = "Match reset"
@@ -282,6 +317,7 @@ func _draw() -> void:
 		draw_line(Vector2(70,560), Vector2(1210,560), Color("#89aab6"), 2)
 	draw_string(font, Vector2(64,42), "ZERO FRAME / " + ("3D ARENA" if view_3d else "COMBAT LAB"), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color("#c6d9e3"))
 	if snapshot.size() != 12: return
+	var set_info: PackedInt64Array = core.set_status()
 	var frames: PackedInt32Array = core.frame_data()
 	var buffer: PackedInt32Array = core.input_buffer_status()
 	var motion: PackedInt32Array = core.movement_data()
@@ -296,7 +332,7 @@ func _draw() -> void:
 	var selected_ids: PackedInt32Array = core.loadouts()
 	var profiles: PackedInt32Array = core.fighter_profiles()
 	var appearances: PackedInt32Array = core.fighter_appearances()
-	if not direct_link and not latency_lab:
+	if not direct_link and not latency_lab and set_info[0] == 0:
 		draw_string(font,Vector2(470,42),"%s: P1 %s / P2 %s | C select • X/M cycle + reset" % [APPEARANCE_CHANNELS[appearance_channel],core.appearance_name(appearances[0],appearance_channel),core.appearance_name(appearances[1],appearance_channel)],0,-1,16,Color("#c6d9e3"))
 	for i in range(2):
 		var base := 2 + i * 5
@@ -403,9 +439,9 @@ func _draw() -> void:
 	if direct_link: controls = "Z view Y FX | A/D W F/E G S or pad | double-tap direction: dash | Guard+Light/Heavy/Jump: parry/throw/dodge"
 	draw_string(font,Vector2(64,588),"D,DF,F+Heavy or F,D,DF+Heavy: forward | D,DB,B+Light or hold B/DB 30f, F+Light: back",0,-1,16,Color("#aabdc8"))
 	var style_hint := "Modern: Q / U / pad LB = forward special; back + Special = back special (80% damage)"
-	if not direct_link and not latency_lab: style_hint += " | F1/F4 style | B/V profile + reset"
+	if not direct_link and not latency_lab and set_info[0] == 0: style_hint += " | F1/F4 style | B/V profile + reset"
 	draw_string(font,Vector2(64,610),style_hint,0,-1,15,Color("#aabdc8"))
-	if not direct_link and not latency_lab:
+	if not direct_link and not latency_lab and set_info[0] == 0:
 		var ids := selected_ids
 		draw_string(font,Vector2(64,634),"Slot %s: P1 %s / P2 %s | F12 select slot • F10/F11 change + reset" % [SLOT_NAMES[selected_slot],core.strike_name(ids[selected_slot]),core.strike_name(ids[SLOT_NAMES.size()+selected_slot])],0,-1,16,Color("#aabdc8"))
 	draw_string(font,Vector2(64,658),"Crouch+Heavy: sweep | Light+Heavy: ground strike | Downed: Jump or direction+Jump to rise",0,-1,16,Color("#aabdc8"))
@@ -424,12 +460,21 @@ func _draw() -> void:
 			replay_status = "%s %d/%d" % ["REPLAY" if info[0] == 1 else "TAKEOVER P%d" % (info[3]+1),info[1],info[2]]
 		var dummy: String = ["idle","record","loop"][info[5]]
 		mode_text = "%s | dummy %s %d/%d | T: latency" % [replay_status,dummy,info[7],info[6]]
-		draw_string(font,Vector2(64,704),"F2 record dummy  F3 loop  F5 save  F6 replay  F7/F8 take over  F9 load  ,/. seek  N step  H boxes  Z 2D/3D",0,-1,15,Color("#aabdc8"))
+		var help := "P best of 3 • O best of 5 | F2/F3 dummy | F5 save F6 replay F7/F8 takeover F9 load ,/. seek N step H boxes"
+		if set_info[0] != 0:
+			mode_text = "BEST OF %d | ROUND %d | P1 %d — %d P2 | draws %d" % [set_info[1],set_info[2],set_info[3],set_info[4],set_info[5]]
+			help = "Enter next round | R restart set | P/O exit set | F5 save current round | H boxes | N step"
+		draw_string(font,Vector2(64,704),help,0,-1,15,Color("#aabdc8"))
 		draw_string(font,Vector2(64,174),notice,0,-1,16,Color("#c6d9e3"))
 	draw_string(font,Vector2(64,150),mode_text,0,-1,17,Color("#aabdc8"))
 	if paused or snapshot[1] == 0 or snapshot[4] == 0 or snapshot[9] == 0:
-		var message := "ROUND OVER — R to reset"
-		if direct_link: message = "ROUND OVER — exit both clients"
+		var result := int(core.round_outcome())
+		var reason := "KO" if snapshot[4] == 0 or snapshot[9] == 0 else "TIME"
+		var result_text: String = ["ROUND OVER","P1 WINS","P2 WINS","DRAW"][result] + " — " + reason
+		var message: String = result_text + " | R reset"
+		if set_info[0] != 0:
+			message = result_text + " | Enter next" if set_info[8] != 0 else "P%d WINS MATCH | R restart" % set_info[7]
+		if direct_link: message = result_text + " | exit both clients"
 		if (latency_lab or direct_link) and stats[2] < snapshot[0]: message = "PREDICTED ROUND END"
 		if paused: message = "PAUSED"
 		if simulation_error:
