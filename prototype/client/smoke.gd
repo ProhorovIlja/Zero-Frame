@@ -39,6 +39,39 @@ func _initialize() -> void:
 	profiles.set_latency_lab(false)
 	ok = check(profiles.fighter_profiles() == PackedInt32Array([1,2]) and profiles.snapshot()[9] == 1100,"profile local reset") and ok
 	if ok: print("FIGHTER_PROFILE_SMOKE=PASS")
+	# Local best-of-three: real combat and timer, configuration locks, reset.
+	var match_core: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(match_core.configure_profiles(PackedInt32Array([1,2])) and match_core.configure_appearances(PackedInt32Array([95,24])), "set config") and ok
+	ok = check(not match_core.start_set(4) and match_core.start_set(3) and not match_core.advance_set_round(),"set start validation") and ok
+	ok = check(not match_core.configure_profiles(PackedInt32Array([0,0])) and not match_core.toggle_dummy_record() and not match_core.replay_current() and not match_core.start_loopback(30001,30002,1,0),"set modes locked") and ok
+	match_core.set_latency_lab(true)
+	for i in range(5940): match_core.step(0,0)
+	ok = check(match_core.round_outcome() == 3 and match_core.set_status() == PackedInt64Array([1,3,1,0,0,1,3,0,1]),"asymmetric full health timeout draw") and ok
+	var ended: String = match_core.checksum()
+	match_core.step(0,0)
+	ok = check(match_core.checksum() == ended and match_core.advance_set_round() and match_core.snapshot()[0] == 0 and match_core.fighter_appearances() == PackedInt32Array([95,24]),"draw score once and preserve config") and ok
+	for round_index in range(2):
+		for i in range(12): match_core.step(2,1)
+		match_core.step(4,0)
+		for i in range(5939):
+			match_core.step(0,0)
+		ok = check(match_core.round_outcome() == 1 and match_core.set_status()[3] == round_index+1 and match_core.replay_bytes().size() > 0,"scored timeout win and individual replay") and ok
+		if round_index == 0: ok = check(match_core.advance_set_round(),"advance to third round") and ok
+	ok = check(match_core.set_status() == PackedInt64Array([1,3,3,2,0,1,1,1,0]) and not match_core.advance_set_round(),"match winner and no extra round") and ok
+	match_core.reset()
+	ok = check(match_core.set_status() == PackedInt64Array([1,3,1,0,0,0,0,0,0]) and match_core.stop_set() and match_core.set_status()[0] == 0,"explicit set reset and exit") and ok
+	match_core.step(0,0)
+	ok = check(not match_core.start_set(5),"set cannot start after round advance") and ok
+	var ko_set: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(ko_set.start_set(5),"best-five KO set") and ok
+	for i in range(12): ko_set.step(2,1)
+	for i in range(1800):
+		ko_set.step(6 if i % 24 == 0 else 2,0)
+		if ko_set.round_outcome() != 0: break
+	ok = check(ko_set.snapshot()[9] == 0 and ko_set.snapshot()[1] > 0 and ko_set.set_status()[3] == 1,"actual KO scores exactly one win") and ok
+	var ko_replay: Object = ClassDB.instantiate("CombatBridge")
+	ok = check(ko_replay.load_replay(ko_set.replay_bytes()) and ko_replay.seek_replay(ko_set.snapshot()[0]) and ko_replay.checksum() == ko_set.checksum(),"individual KO replay reproduces terminal checksum") and ok
+	if ok: print("MATCH_SET_SMOKE=PASS")
 	# Authoritative hit/hurt geometry, including pose and mirror transform.
 	var geom: Object = ClassDB.instantiate("CombatBridge")
 	var boxes: PackedInt32Array = geom.collision_boxes()
@@ -538,6 +571,25 @@ func _initialize() -> void:
 	arena.sync(scene.core)
 	ok = check(fx.trails[0].visible and not fx.bursts[0].visible,"dash trail and reset clears old burst") and ok
 	if ok: print("COMBAT_FX_SMOKE=PASS")
+	event.physical_keycode = KEY_P
+	scene._unhandled_key_input(event)
+	ok = check(scene.core.set_status()[1] == 3 and scene.core.snapshot()[0] == 0,"P starts best of three") and ok
+	event.physical_keycode = KEY_T
+	scene._unhandled_key_input(event)
+	ok = check(not scene.latency_lab and scene.core.set_status()[1] == 3,"set prevents latency mode") and ok
+	event.physical_keycode = KEY_ENTER
+	scene._unhandled_key_input(event)
+	ok = check(scene.core.set_status()[2] == 1,"Enter cannot skip live round") and ok
+	event.physical_keycode = KEY_O
+	scene._unhandled_key_input(event)
+	ok = check(scene.core.set_status()[0] == 0,"O exits active set") and ok
+	scene._unhandled_key_input(event)
+	ok = check(scene.core.set_status()[1] == 5,"O starts best of five") and ok
+	for i in range(5940): scene.core.step(0,0)
+	event.physical_keycode = KEY_ENTER
+	scene._unhandled_key_input(event)
+	ok = check(scene.core.set_status()[2] == 2 and scene.core.snapshot()[0] == 0,"Enter advances terminal round") and ok
+	if ok: print("MATCH_SET_SCENE_SMOKE=PASS")
 	scene.snapshot = scene.core.snapshot()
 	scene.queue_redraw()
 	if ok: print("ARENA_3D_SMOKE=PASS")
