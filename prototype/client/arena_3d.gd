@@ -13,6 +13,8 @@ var rigs: Array[Node3D] = []
 var joints: Array[Dictionary] = []
 var shadow_discs: Array[MeshInstance3D] = []
 var last_tick := -1
+const CombatFX = preload("res://combat_fx.gd")
+var effects: Node3D
 
 func _ready() -> void:
 	viewport = SubViewport.new()
@@ -40,6 +42,8 @@ func _ready() -> void:
 	build_arena()
 	for i in range(2):
 		build_fighter(i)
+	effects = CombatFX.new()
+	world.add_child(effects)
 	camera = Camera3D.new()
 	camera.name = "CombatCamera"
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -193,6 +197,9 @@ func update_camera(a: float,b: float,peak: float = 0.0) -> void:
 func set_enabled(value: bool) -> void:
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if value else SubViewport.UPDATE_DISABLED
 
+func set_fx_enabled(value: bool) -> void:
+	effects.set_enabled(value)
+
 func sync(core: Object) -> void:
 	var snap: PackedInt32Array = core.snapshot()
 	var frames: PackedInt32Array = core.frame_data()
@@ -216,6 +223,8 @@ func sync(core: Object) -> void:
 		shadow_discs[i].position = world_point(snap[base],0)+Vector3(0,0.017,0)
 		shadow_discs[i].scale = Vector3(scale_factor,1,scale_factor)
 		pose(i,frames[i*2+1],frames[fb],snap[base+3],frames[fb+6],frames[fb+7],crouch[i]!=0,snap[base+1]>0,motion[i*7]*facing,motion[i*7+1],snap[base],core.active_move_id(i),frames[i*2])
+
+	effects.sync(core)
 
 func pose(i: int,phase: int,move: int,age: int,active: int,total: int,crouched: bool,airborne: bool,vx: int,dash: int,x: int,move_id: int,bits: int) -> void:
 	var j := joints[i]
