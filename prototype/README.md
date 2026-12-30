@@ -1,6 +1,18 @@
-# Zero Frame — local combat lab
+# Zero Frame — offline training and developer combat lab
 
 Experimental presentation of the existing deterministic Rust simulation through a native Godot GDExtension. Godot samples input and displays snapshots at 60 physics ticks/second. Rust owns the match state. The current transport is private localhost only. Final assets, controls, gameplay balance and public online play are not implied.
+
+## Player-first offline training (default scene)
+
+The default startup is now the free training scene: no local versus, CPU match, lobby or network connection. Both fighters use the same Balanced profile and default move set. Choose a stationary dummy, standing/crouching guard, repeat attacks, or a simple reactive sparring bot (12-tick delayed observations, no access to live player input). Health refills after a quiet interval; KO resets after 45 ticks; timer never expires. All actions run through the same authoritative Rust simulation.
+
+Keys 1–5 select bot, R resets, Esc pauses, period advances one tick while paused, H toggles boxes, M switches Classic/Modern (resets), Z toggles the optional animation preview. Gamepad Start pauses, Back resets, right-stick click cycles bot. Use the existing P1 action bindings below. The procedural rig is the default for all moves; the optional CC0 mannequin previews locomotion, jump, crouch, punches and reactions, falling back to the procedural rig for unmatched moves. It is not final animation or hitbox calibration.
+
+Optional one-time asset setup before importing/building (requires internet and Python 3):
+```sh
+python prototype/fetch_practice_assets.py
+```
+See client/assets/README.md for attribution and hash. Runtime does not access the internet. To open the retained developer lab, run `godot --path prototype/client res://lab.tscn`.
 
 ## Linux x86_64
 
@@ -22,8 +34,9 @@ cargo test --locked --manifest-path prototype/Cargo.toml
 cargo build --locked --release --manifest-path prototype/bridge/Cargo.toml
 New-Item -ItemType Directory -Force prototype/client/bin | Out-Null
 Copy-Item prototype/bridge/target/release/zero_frame_bridge.dll prototype/client/bin/
-godot --headless --path prototype/client --editor --quit-after 120
+godot --headless --path prototype/client --import
 godot --headless --path prototype/client --script res://smoke.gd
+godot --headless --path prototype/client --script res://practice_smoke.gd
 godot --path prototype/client
 ```
 
@@ -966,3 +979,4 @@ snapshot. Existing replay format/revisions and wire checksums are unchanged;
 replaying a round does not reconstruct the full set scoreboard. Networked
 multi-round synchronization, round intro/outro timing, rematch negotiation
 and persistent match history are not implemented yet.
+
