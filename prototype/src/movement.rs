@@ -1,5 +1,5 @@
 //! Original fixed-step planar mobility. All values are provisional.
-use crate::{LEFT,RIGHT,GUARD,CROUCH};
+use crate::{LEFT,RIGHT,GUARD,CROUCH,profiles::Profile};
 
 pub const TAP_WINDOW:u8=9;
 pub const WALK_SPEED:i32=8;
@@ -59,17 +59,20 @@ impl Motion {
         }
         self.tap_dir=dir;self.tap_left=TAP_WINDOW+1;false
     }
-    pub fn steer(&mut self,bits:u8,grounded:bool) {
+    pub fn steer(&mut self,bits:u8,grounded:bool,profile:Profile) {
+        let data=profile.data();
         let dir=if bits&(GUARD|CROUCH)!=0 {0}else{direction(bits)};
-        if grounded {self.vx=i32::from(dir)*WALK_SPEED;}
+        if grounded {self.vx=i32::from(dir)*data.walk;}
         else {
             // Inertia continues through aerial moves, but player steering is
             // only sampled while actionable.
-            self.vx=approach(self.vx.clamp(-AIR_SPEED,AIR_SPEED),i32::from(dir)*AIR_SPEED,if dir==0 {AIR_DRAG}else{AIR_ACCEL});
+            self.vx=approach(self.vx.clamp(-data.air,data.air),i32::from(dir)*data.air,if dir==0 {AIR_DRAG}else{AIR_ACCEL});
         }
     }
-    pub fn dash_tick(&mut self) {
-        self.vx=i32::from(self.dash_dir)*self.dash.speed();
+    pub fn dash_tick(&mut self,profile:Profile) {
+        let data=profile.data();
+        let speed=match self.dash {Dash::None=>0,Dash::Forward=>data.forward_dash,Dash::Back=>data.back_dash,Dash::Air=>data.air_dash};
+        self.vx=i32::from(self.dash_dir)*speed;
         self.dash_left-=1;
         if self.dash_left==0 {self.clear_dash();}
     }
