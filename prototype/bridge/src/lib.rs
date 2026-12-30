@@ -1,6 +1,6 @@
 //! Godot presentation boundary. Rust owns authoritative combat state.
 use godot::prelude::*;
-use zero_frame_core::{State, peer::LatencyLab, rollback::Session, transport::LoopbackLink};
+use zero_frame_core::{State, peer::LatencyLab, rollback::Session, transport::{LoopbackLink,Error as NetError}};
 
 enum Mode { Local(Session), Simulated(LatencyLab), Direct(LoopbackLink) }
 impl Mode {
@@ -72,13 +72,15 @@ impl CombatBridge {
         match &mut self.mode { Mode::Direct(l) => l.poll().is_ok(), _ => false }
     }
 
-    // Ready, local fighter, acknowledged local boundary, unacknowledged, rejected datagrams.
+    // Ready, fighter, input ACK, unacked, rejected, verified, peer verified, peer frame, pacing stalls, failure.
     #[func]
     fn net_stats(&self) -> PackedInt64Array {
         match &self.mode {
             Mode::Direct(l) => {
                 let e=l.endpoint();
-                PackedInt64Array::from([i64::from(e.ready()),e.player() as i64,e.acked_before() as i64,e.unacked() as i64,l.rejected() as i64].as_slice())
+                let failure=match l.failure() { None=>0, Some(NetError::Timeout)=>1, Some(NetError::Desync)=>2, Some(_)=>3 };
+                PackedInt64Array::from([i64::from(e.ready()),e.player() as i64,e.acked_before() as i64,e.unacked() as i64,l.rejected() as i64,
+                    e.verified_before() as i64,e.remote_verified_before() as i64,e.remote_frame() as i64,e.lead_stalls() as i64,failure].as_slice())
             }
             _ => PackedInt64Array::new(),
         }
