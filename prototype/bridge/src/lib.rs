@@ -1,5 +1,6 @@
 //! Godot presentation boundary. Rust owns authoritative combat state.
 use godot::prelude::*;
+use zero_frame_core::matchplay::{self,MatchSet};
 use zero_frame_core::{State,appearance::{self,Appearance},profiles::{self,Profile},controls::{self,Style}, moveset::{self,Moveset}, peer::LatencyLab, training::{Lab,DummyMode}, transport::{LoopbackLink,Error as NetError}};
 
 enum Mode { Local(Lab), Simulated(LatencyLab), Direct(LoopbackLink) }
@@ -18,12 +19,13 @@ impl Mode {
 struct CombatBridge {
     base: Base<RefCounted>,
     mode: Mode,
+    match_set: Option<MatchSet>,
 }
 
 #[godot_api]
 impl IRefCounted for CombatBridge {
     fn init(base: Base<RefCounted>) -> Self {
-        Self { base, mode: Mode::new(false,[Moveset::default();2],[Style::Classic;2],[Profile::Balanced;2],appearance::DEFAULT_PAIR) }
+        Self { base, match_set:None, mode: Mode::new(false,[Moveset::default();2],[Style::Classic;2],[Profile::Balanced;2],appearance::DEFAULT_PAIR) }
     }
 }
 
@@ -33,7 +35,12 @@ impl CombatBridge {
     fn step(&mut self, p1: i64, p2: i64) -> bool {
         if !(0..=i64::from(zero_frame_core::INPUT_MASK)).contains(&p1) || !(0..=i64::from(zero_frame_core::INPUT_MASK)).contains(&p2) { return false; }
         match &mut self.mode {
-            Mode::Local(s) => s.step([p1 as u8,p2 as u8]).is_ok(),
+            Mode::Local(s) => {
+                if self.match_set.as_ref().is_some_and(|m|m.status()[6]!=0) {return true;}
+                let ok=s.step([p1 as u8,p2 as u8]).is_ok();
+                if ok {if let Some(m)=&mut self.match_set {m.observe(&s.state());}}
+                ok
+            },
             Mode::Simulated(l) => l.step(p1 as u8,p2 as u8).is_ok(),
             Mode::Direct(l) => {
                 if l.poll().is_err() { return false; }
@@ -47,7 +54,7 @@ impl CombatBridge {
     #[func]
     fn reset(&mut self) {
         match &mut self.mode {
-            Mode::Local(l)=>l.reset(),
+            Mode::Local(l)=>{l.reset(); if let Some(m)=&mut self.match_set {m.reset();}},
             Mode::Simulated(_)=>self.mode=Mode::new(true,self.mode.state().movesets(),self.mode.state().styles(),self.mode.state().profiles(),self.mode.state().appearances()),
             Mode::Direct(_)=>{},
         }
@@ -56,7 +63,34 @@ impl CombatBridge {
     // Changing the lab mode always starts a new match.
     #[func]
     fn set_latency_lab(&mut self, enabled: bool) {
-        if !matches!(self.mode,Mode::Direct(_)) { self.mode = Mode::new(enabled,self.mode.state().movesets(),self.mode.state().styles(),self.mode.state().profiles(),self.mode.state().appearances()); }
+        if self.match_set.is_none() && !matches!(self.mode,Mode::Direct(_)) { self.mode = Mode::new(enabled,self.mode.state().movesets(),self.mode.state().styles(),self.mode.state().profiles(),self.mode.state().appearances()); }
+    }
+
+    #[func]
+    fn round_outcome(&self)->i32 {matchplay::outcome(&self.mode.state()) as i32}
+    #[func]
+    fn set_status(&self)->PackedInt64Array {
+        PackedInt64Array::from(self.match_set.as_ref().map_or([0;9],MatchSet::status).as_slice())
+    }
+    #[func]
+    fn start_set(&mut self,best_of:i64)->bool {
+        if self.match_set.is_some() {return false;}
+        let Some(m)=u8::try_from(best_of).ok().and_then(MatchSet::new) else {return false;};
+        let Mode::Local(l)=&self.mode else {return false;};
+        if l.frame()!=0 || l.playback_info().0!=0 || l.dummy_info().0!=DummyMode::Idle {return false;}
+        self.match_set=Some(m); true
+    }
+    #[func]
+    fn advance_set_round(&mut self)->bool {
+        let (Some(m),Mode::Local(l))=(&mut self.match_set,&mut self.mode) else {return false;};
+        if !m.advance() {return false;}
+        l.reset(); true
+    }
+    #[func]
+    fn stop_set(&mut self)->bool {
+        let Mode::Local(l)=&mut self.mode else {return false;};
+        if self.match_set.take().is_none() {return false;}
+        l.reset(); true
     }
 
     // Pair of seven stable strike IDs, ordered by command slot.
@@ -67,6 +101,7 @@ impl CombatBridge {
     }
     #[func]
     fn configure_loadouts(&mut self,ids:PackedInt32Array)->bool {
+        if self.match_set.is_some() {return false;}
         let Ok(raw)=ids.as_slice().iter().map(|&v|u8::try_from(v)).collect::<Result<Vec<_>,_>>() else {return false;};
         let Ok(pair)=moveset::decode_pair(&raw) else {return false;};
         if let Mode::Local(l)=&mut self.mode {l.configure(pair).is_ok()}else{false}
@@ -77,6 +112,7 @@ impl CombatBridge {
     }
     #[func]
     fn configure_styles(&mut self,ids:PackedInt32Array)->bool {
+        if self.match_set.is_some() {return false;}
         let Ok(raw)=ids.as_slice().iter().map(|&v|u8::try_from(v)).collect::<Result<Vec<_>,_>>() else {return false;};
         let Some(styles)=controls::decode_pair(&raw) else {return false;};
         if let Mode::Local(l)=&mut self.mode {l.configure_match(l.state().movesets(),styles).is_ok()}else{false}
@@ -87,6 +123,7 @@ impl CombatBridge {
     }
     #[func]
     fn configure_profiles(&mut self,ids:PackedInt32Array)->bool {
+        if self.match_set.is_some() {return false;}
         let Ok(raw)=ids.as_slice().iter().map(|&v|u8::try_from(v)).collect::<Result<Vec<_>,_>>() else {return false;};
         let Some(pair)=profiles::decode_pair(&raw) else {return false;};
         if let Mode::Local(l)=&mut self.mode {l.configure_profiles(l.state().movesets(),l.state().styles(),pair).is_ok()}else{false}
@@ -108,6 +145,7 @@ impl CombatBridge {
     }
     #[func]
     fn configure_appearances(&mut self,ids:PackedInt32Array)->bool {
+        if self.match_set.is_some() {return false;}
         let Ok(raw)=ids.as_slice().iter().map(|&v|u8::try_from(v)).collect::<Result<Vec<_>,_>>() else {return false;};
         let Some(pair)=appearance::decode_pair(&raw) else {return false;};
         if let Mode::Local(l)=&mut self.mode {l.configure_appearance(l.state().movesets(),l.state().styles(),l.state().profiles(),pair).is_ok()}else{false}
@@ -161,6 +199,7 @@ impl CombatBridge {
     // Local-only replay/training functions. Network simulation cannot call these.
     #[func]
     fn replay_current(&mut self) -> bool {
+        if self.match_set.is_some() {return false;}
         if let Mode::Local(l)=&mut self.mode { l.replay_current().is_ok() } else { false }
     }
     #[func]
@@ -172,24 +211,29 @@ impl CombatBridge {
     }
     #[func]
     fn load_replay(&mut self, bytes:PackedByteArray) -> bool {
+        if self.match_set.is_some() {return false;}
         if let Mode::Local(l)=&mut self.mode { l.load_bytes(bytes.as_slice()).is_ok() } else { false }
     }
     #[func]
     fn seek_replay(&mut self, frame:i64) -> bool {
+        if self.match_set.is_some() {return false;}
         if frame<0 || frame>zero_frame_core::replay::MAX_FRAMES as i64 { return false; }
         if let Mode::Local(l)=&mut self.mode { l.seek(frame as usize).is_ok() } else { false }
     }
     #[func]
     fn takeover_replay(&mut self, player:i64) -> bool {
+        if self.match_set.is_some() {return false;}
         if !(0..=1).contains(&player) { return false; }
         if let Mode::Local(l)=&mut self.mode { l.takeover(player as usize).is_ok() } else { false }
     }
     #[func]
     fn toggle_dummy_record(&mut self) -> bool {
+        if self.match_set.is_some() {return false;}
         if let Mode::Local(l)=&mut self.mode { l.toggle_dummy_record().is_ok() } else { false }
     }
     #[func]
     fn toggle_dummy_loop(&mut self) -> bool {
+        if self.match_set.is_some() {return false;}
         if let Mode::Local(l)=&mut self.mode { l.toggle_dummy_loop().is_ok() } else { false }
     }
     // Replay mode, cursor, total, takeover player, recorded length, dummy mode/length/cursor.
@@ -355,6 +399,7 @@ impl CombatBridge {
     // Private loopback only. No listener on LAN or public IP addresses.
     #[func]
     fn start_loopback(&mut self, local_port:i64, remote_port:i64, session:i64, player:i64) -> bool {
+        if self.match_set.is_some() {return false;}
         if matches!(self.mode,Mode::Direct(_)) || !(1..=65535).contains(&local_port) ||
             !(1..=65535).contains(&remote_port) || session<=0 || !(0..=1).contains(&player) { return false; }
         match LoopbackLink::bind_with_appearance(local_port as u16,remote_port as u16,session as u64,player as u8,self.mode.state().movesets(),self.mode.state().styles(),self.mode.state().profiles(),self.mode.state().appearances()) {
