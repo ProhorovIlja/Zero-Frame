@@ -90,7 +90,7 @@ func _initialize() -> void:
 				return
 			continue
 		if late_mode:
-			if (i == 10 and (reference.snapshot()[9] != 1000 or reference.strike_window()[2] != 0)) or (i == 11 and (reference.snapshot()[9] != 925 or reference.strike_window()[2] != 6)) or (i == 15 and (reference.snapshot()[9] != 925 or reference.strike_window()[2] != 6)):
+			if (i == 10 and (reference.snapshot()[9] != 1000 or reference.strike_window()[2] != 0)) or (i == 11 and (reference.snapshot()[9] != 925 or reference.strike_window()[2] != 6 or reference.impact_data()[0] != 1 or reference.impact_data()[1] != 0)) or (i == 15 and (reference.snapshot()[9] != 925 or reference.strike_window()[2] != 6)):
 				push_error("Late reference did not exercise delayed contact and spent active frame")
 				quit(13)
 				return
@@ -101,7 +101,7 @@ func _initialize() -> void:
 				quit(12)
 				return
 			continue
-		if (i == 15 and reference.input_buffer_status()[0] != 3) or (i == 16 and reference.input_buffer_status()[1] != 2) or (i == 25 and reference.snapshot()[9] != 801):
+		if (i == 15 and (reference.input_buffer_status()[0] != 3 or reference.impact_data()[0] != 1 or reference.impact_data()[1] != 0)) or (i == 16 and reference.input_buffer_status()[1] != 2) or (i == 25 and reference.snapshot()[9] != 801):
 			push_error("Reference trace did not exercise hitstop and buffered combo")
 			quit(7)
 			return
