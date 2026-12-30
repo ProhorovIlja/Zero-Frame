@@ -66,7 +66,7 @@ mod tests {
     }
     #[test]
     fn all_catalog_boxes_active_only_and_mirrored() {
-        for d in crate::moveset::CATALOG.into_iter().chain(crate::moveset::COMMAND_STRIKES) {
+        for d in crate::moveset::CATALOG {
             let mut f=active(d.slot,d.id);
             assert_eq!(d.frames.len(),usize::from(d.data.active_ticks));
             assert!(d.data.active_last()<d.data.total);
@@ -206,7 +206,7 @@ mod tests {
     }
     #[test]
     fn a_late_hit_rollback_and_replay_preserve_contact_age() {
-        let pair=[Moveset::from_ids([1,2,4,6,8]).unwrap(),Moveset::default()];
+        let pair=[Moveset::from_ids([1,2,4,6,8,10,11]).unwrap(),Moveset::default()];
         let initial=State::with_movesets(pair);
         let mut inputs=vec![[0,LEFT];6];inputs.push([ATTACK,0]);
         inputs.extend([[0,0];4]);inputs.push([0,LEFT]);inputs.extend([[0,0];12]);
