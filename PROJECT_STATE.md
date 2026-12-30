@@ -1,5 +1,7 @@
 # Project state
 
-Stage 01: foundation in progress. Concept baseline: DEC-001 through DEC-055. No playable build or verified technical research yet. Read AGENTS.md and DECISIONS.md. Next: source-backed research, asset license registry, architecture validation, minimal combat prototype. No background work.
+Concept baseline: DEC-001 through DEC-055. Read AGENTS.md and DECISIONS.md. No background work.
 
-Research progress: rollback, performance, prototype contract, combat systems, moveset design, replay/ghost/training and validation plan recorded. Free character/animation/environment candidates registered; Freesound license policy reviewed. No builds, asset imports or playtests yet. Next: finish dependency/asset checks and remaining combat research, then headless prototype.
+Research: rollback, performance, prototype contract, combat systems, moveset design, replay/ghost/training and validation plan recorded. Free character/animation/environment candidates registered; Freesound license policy reviewed. Asset imports and playtests remain pending.
+
+2026-12-30: initial experimental P0 headless Rust prototype added under prototype/. Reused existing Beyond the Jungle Drive toolchains: Rust/Cargo 1.97.1 installed and executed on Linux x86_64; Godot 4.8 headless version command succeeded. Archive sizes matched Drive metadata; upstream cryptographic provenance not verified. Offline cargo test and cargo test --release each passed three tests (replay/restore equality, simultaneous single hit, timer/bounds). No external dependencies. Placeholder combat numbers are not balance decisions. P0 remains incomplete: vertical movement, velocity, collision, reset, canonical serialization/hash, robust rollback divergence tests and broader input validation pending. Godot integration not yet implemented. No playable build. Next: finish P0/P1, verify dependencies and assets, then Godot adapter and local prototype.
