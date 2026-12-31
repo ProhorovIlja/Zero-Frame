@@ -43,3 +43,31 @@ Owner emphasizes fun, expressive ground juggles, original special abilities insp
 - https://testyourmight.com/threads/confused-on-how-to-read-the-standard-combo-list.4375/ : community describes neutral jump punch, dash links, bounce and alternate easier midscreen route with equal damage. Design implication: hard routes should offer meaningful positional, resource or expressive alternatives; equal-damage stylish routes may still be worthwhile.
 - Search contamination: Scorpion Komplete Guide thread 45489 uses trait notation and is not reliable MK9 evidence; thread 50113 concerns MKX. Exclude both from MK9 frame-data extraction.
 Proposed original first-style coverage: four standing limb attacks; four crouching variants including anti-air and sweep; directional advancing mid, overhead, low and launcher; branching two/three-hit strings; jump punch/kick; forward/back throw; advancing special, launcher/extension special, space-control special and optional reposition special. EX variants, breaker and short super. Exact commands, timings and count provisional. Distinct poses, contact frames and recovery required. Test reliable meterless route, dash link, EX extension, corner carry, alternate ender and breaker interruption; no universal air combo. Prefer source clips with verifiable redistribution rights, manually edit anticipation/contact/recovery and remove authoritative root motion. No downloads, engine imports, builds or gameplay edits performed in this pass.
+
+## Asset selection and initial implementation specification (research only)
+Primary ACCAD archive https://accad.ohio-state.edu/research/motion-lab/mocap-system-and-data explicitly licenses Open Motion Project CC BY 3.0. This resolves the earlier archive-level license uncertainty. Retain attribution and modification notices; check individual downloaded archives for exceptions. MPFB https://github.com/makehumancommunity/mpfb2/blob/master/LICENSE.md explicitly permits CC0 bundled graphics and exported output, separate GPLv3 tool code. Select MPFB core human model as first realistic rig candidate, not third-party clothing without license review. Quaternius https://quaternius.itch.io/universal-animation-library and https://quaternius.itch.io/universal-animation-library-2 offer CC0 Standard archives (15/17 MB); full advertised 120+/130+ counts are not guaranteed in free subsets. Do not buy Source/Pro. ACCAD is primary kick/punch/stance supplement; KinemIQ CC0 archive is redundant fallback. Godot https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/retargeting_3d_skeletons.html requires matching bone rests as well as names; use humanoid BoneMap, normalized scale, in-place clips and explicit contact pose calibration. Existing Kenney CC0 audio is reusable. Simple original industrial arena with CC0 materials is preferred. No downloaded-file or retarget validation this pass.
+### Proposed initial move table
+Notation: 1/2 front/back punch, 3/4 front/back kick; F/B/D relative directions. Numbers are original provisional 60 Hz startup/active/recovery counts, first active follows startup; not MK9 measurements.
+| Input | Move | S/A/R | Role |
+|---|---|---|---|
+|1|Jab|6/2/12|fast punish|
+|2|Cross|9/3/15|mid confirm|
+|3|Front kick|12/3/17|range|
+|4|Roundhouse|15/3/21|pushback|
+|D1|Crouching jab|7/2/12|mid poke|
+|D2|Uppercut|11/3/24|anti-air launch|
+|D3|Shin kick|9/2/15|low poke|
+|D4|Sweep|15/3/25|low knockdown|
+|F2|Advancing elbow|13/3/19|approach|
+|B2|Descending hammer|21/3/23|overhead|
+|F3|Step knee|14/3/21|mid launcher|
+|B3|Retreating kick|14/3/22|space control|
+|J1/J2|Jump punch variants|6/3/landing|jump-in|
+|J3/J4|Jump kick variants|8/4/landing|air-to-air|
+Strings: 1,2; 1,2,4; 1,1,3; 2,3; 2,3,2; F2,1,4; F3,2; B3,4. Author each follow-up separately, not repeated generic attack. Confirm windows on hit/block per edge; no whiff cancel initially except explicitly designed special. Proposed specials: QCF1 advancing palm; QCB2 rising strike; QCB3 temporary stationary energy barrier (original visual and rules, one at a time, finite duration, punishable creation); QCF4 ranged impulse. EX versions cost one bar; breaker two; super three. Commands and fictional abilities are proposals, not owner-approved final kit. No air specials required for first style. Ground juggle routes: F3 > dash > 1,2 > palm; D2 > dash > 2 > rising strike; EX rising strike > dash > 1,2,4. These are intended test routes, not verified executable combos. Tune launch height, gravity, pushback and hitstun to support routes; no automatic tracking or aerial strings. Test bounded repeated-state search for infinites, meter-positive loops and corner resets; explicit gravity/stun progression and scaling, not damage scaling alone.
+### Implementation order after owner approval
+1. Freeze old candidate; migrate input to u16 or wider, four limb buttons, directional guard, EX/throw/breaker/super chords, version replay and wire; preserve deterministic architecture.
+2. Walk/dash/jump and guard state machine; no run/air dash/flip stance; measure movement and cancel eligibility on both sides.
+3. Import realistic rig and free source clips, author missing clips manually in Blender, contact-pose tests. No procedural mannequin fallback in owner candidate.
+4. Implement normals, strings, launch/air reactions, then specials, meter, wakeup, throws and breaker/super. Verify symmetric trades and resource conservation.
+5. Training dummy, input history, frame step, hitboxes, refill/reset, Windows package; owner tests responsiveness, impact, style and fun. Final timings and actual animation quality are development/playtest questions, not research blockers. Asset import/coverage remains an explicit first development gate; no claim it passed. No code changes or tests in this research pass.
